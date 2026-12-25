@@ -1,0 +1,60 @@
+name: Verify package
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: 1.93.0
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install minimum Rust toolchain
+        run: rustup toolchain install 1.93.0 --profile minimal --component rustfmt,clippy
+      - name: Check confirmation source pins (no proof run)
+        run: python3 verification/confirmation/verify.py --check-source
+      - name: Check the standalone crate
+        run: |
+          rustc -Vv
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked
+          cargo test --locked --features telemetry
+          cargo test --locked --features logging
+          cargo test --locked --features shardmap
+          cargo test --locked --features shardmap,telemetry
+          cargo test --locked --all-features
+          cargo doc --locked --no-deps
+          cargo doc --locked --all-features --no-deps
+      - name: Exercise the packaged examples as external consumers
+        run: bash scripts/verify-package.sh
+      - name: Check registry packaging without publishing
+        run: cargo publish --locked --dry-run --registry crates-io
+      - name: Record the exact candidate
+        run: |
+          stage="$RUNNER_TEMP/review"
+          mkdir "$stage"
+          cp target/package/live-handoff-*.crate "$stage/"
+          git rev-parse HEAD > "$stage/SOURCE"
+          rustc -Vv > "$stage/RUSTC"
+          cd "$stage"
+          sha256sum *.crate SOURCE RUSTC > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      # Verify fork contributions too. Store review packages only from this repository.
+      - if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: live-handoff-review
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error
+          retention-days: 14

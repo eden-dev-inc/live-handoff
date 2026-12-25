@@ -1,0 +1,58 @@
+//! # Live Handoff
+//!
+//! A/B deploy a compatible handler on live TCP connections with [`rollout`].
+//! To upgrade a cooperating Linux service in place, choose how to treat
+//! existing connections, start a compatible build and commit once it is ready.
+//!
+//! A [`Connection`] guard owns an application flow. Ordinary reads and writes
+//! go directly to the application's sockets. Workers observe [`Action`] between
+//! requests and return paused flows with exact [`Progress`]. The coordinator
+//! waits on a condition variable and sends descriptors only on a private channel
+//! to its own child. Only the new process can use the transferred sockets after
+//! commit. The service supplies its own protocol boundaries and peer admission.
+//!
+//! ```
+//! use live_handoff::{Connections, Timeout, Upgrade};
+//! use std::time::Duration;
+//!
+//! let policy = Connections::drain(Duration::from_secs(30))
+//!     .on_timeout(Timeout::RecycleRemaining);
+//! let upgrade = Upgrade::new(policy);
+//! assert_eq!(upgrade.status().active, 0);
+//! ```
+//!
+//! TCP is included by default. This release supports one IPv4 server connection
+//! or proxy pair per handoff. A drain or recycle applies to the whole tracked
+//! set. The optional `shardmap` feature coordinates TCP and a retained cache
+//! with one recorded decision. On error resume only with [`Owner::Source`]
+//! and all original resources. Reconcile missing replies with [`Committed::confirm`].
+//! Never replay an ambiguous application operation.
+//!
+//! To move handlers before transferring ownership, opt into [`rollout`].
+//! It selects a build at each request boundary while the original host keeps
+//! the connections and stores. An ordinary [`Upgrade`] uses no rollout state.
+//! Enable the optional `telemetry` feature and construct controllers through
+//! `telemetry::Telemetry` to record metrics in an application-owned runtime.
+//! The `logging` feature includes those metrics and exposes a bounded queue
+//! for structured Eden Logger events. Attach it with `Telemetry::with_logging`
+//! and call `LogDrain::flush` outside the transfer path.
+
+#![forbid(unsafe_code)]
+
+#[cfg(not(target_os = "linux"))]
+compile_error!("live-handoff requires Linux");
+
+#[cfg(feature = "shardmap")]
+pub use upgrade::cache;
+mod flow;
+mod gate;
+mod observe;
+pub mod rollout;
+#[cfg(feature = "telemetry")]
+pub mod telemetry;
+mod upgrade;
+mod wire;
+
+pub use flow::{Endpoint, Flow, Halves, MAX_BUFFER, Progress};
+pub use gate::{Action, Connection, Connections, Drain, Owner, Report, Timeout, Upgrade};
+pub use upgrade::{Activation, Committed, Operation, Prepared, Shape};

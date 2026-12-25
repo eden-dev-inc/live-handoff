@@ -1,0 +1,38 @@
+# Contributing
+
+## Report a problem or propose a change
+
+For sensitive behavior, follow the [private reporting guide](SECURITY.md). For a public issue, use synthetic data and include the smallest example that shows the behavior. Share the commit, Rust version, Linux architecture and enabled features. For a connection problem, say which request was in flight, who owned the socket and what the client saw.
+
+Before a pull request, start a topic branch from current `main`. Explain the observable change and include a focused regression test when behavior changes. For a documentation change, run the commands you changed. Keep client latency separate from controller timing and describe the workload for any comparison.
+
+## Check a clean checkout
+
+Follow the [quickstart](README.md#try-it-locally) for prerequisites. CI uses Rust 1.93.0 with rustfmt and Clippy. Use only synthetic local traffic. The package verifier requires a clean Git checkout, so commit your edits locally before running it.
+
+```sh
+python3 verification/confirmation/verify.py --check-source
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo test --locked --features telemetry
+cargo test --locked --features logging
+cargo test --locked --features shardmap
+cargo test --locked --features shardmap,telemetry
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
+bash scripts/verify-package.sh
+cargo publish --locked --dry-run --registry crates-io
+```
+
+Run `bash scripts/verify-package.sh --canary` from a clean checkout for just the two-build rollout demo. The full package check also covers transport policies and cache retention. For local comparisons, run `bash scripts/verify-package.sh --latency` and follow [the measurement guide](docs/latency.md). These commands leave the registry unchanged.
+
+The source pin check compares the confirmation decision and its Rust boundary with the reviewed inputs. It does not run Lean. If the inputs change, follow the [verification guide](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/verification/confirmation/README.md) in the Git checkout to review the statement and reproduce the proof before updating the evidence. The proof tools are separate from the library and its consumers.
+
+Explain changes to compatibility or recovery. Avoid new dependencies on the ordinary read and write path. The verification workflow runs on GitHub-hosted Linux with read-only repository access. Pull requests from forks run the checks without uploading a review archive.
+
+The full verifier includes the [telemetry comparison](docs/telemetry.md). Use `bash scripts/verify-package.sh --telemetry` to reproduce it. Keep the default and cache-only graphs free of fast-telemetry and Eden Logger. Add any new outcome to the packaged comparison and document its event code. Exercise typed sinks, JSON and queue pressure when changing logging.
+
+Contributions are accepted under the project’s Apache-2.0 license. Keep third-party notices with any material that requires them. Follow the [private reporting guide](SECURITY.md) for sensitive issues.

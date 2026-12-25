@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security concern privately
+    url: https://github.com/eden-dev-inc/live-handoff/blob/main/SECURITY.md
+    about: Request a private channel before sharing sensitive details.
+  - name: Recover an interrupted upgrade
+    url: https://github.com/eden-dev-inc/live-handoff/blob/main/docs/recovery.md
+    about: Identify the current owner before resuming admission or retrying a request.

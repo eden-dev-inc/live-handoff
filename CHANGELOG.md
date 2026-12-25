@@ -1,0 +1,65 @@
+# Changelog
+
+## Registry releases
+
+### 0.4.4
+
+Install [Live Handoff from crates.io](https://crates.io/crates/live-handoff/0.4.4) using one dependency. The first public release includes TCP handoff, drain and recycle policies, progressive rollouts and rollback, plus optional cache retention, telemetry and logging. See the [two-build canary](README.md#try-it-locally) and [reproducible ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/verification/confirmation/README.md). The runtime, proof inputs and dependency versions are unchanged from 0.4.3.
+
+## Earlier development versions
+
+### 0.4.3
+
+Isolate the [ownership confirmation decision](docs/rollout.md#promote-once) for an optional Anneal and Lean check. A stale confirmation cannot change the pending operation. If ownership is uncertain, the source stays closed even when a late cancellation arrives. The public API, refusal order, runtime dependencies and feature defaults are unchanged.
+
+### 0.4.2
+
+Release notes now use package versions as references. The [package check](docs/provenance.md#reproduce-a-candidate) verifies the latest changelog entry and the installation examples against the packaged version. Runtime behavior and dependencies are unchanged.
+
+### 0.4.1
+
+Run Live Handoff directly from a source checkout.
+
+* Try the two-build canary and integrate the library, retained cache, metrics or logs without a registry release or CI artifact.
+* Follow the [contributor guide](CONTRIBUTING.md) for reproducible reports and the [private reporting guide](SECURITY.md) for sensitive details. The runtime, feature defaults and wire format are unchanged.
+
+### 0.4.0
+
+Observe deployments with fast-telemetry and Eden Logger.
+
+* Opt into [telemetry](docs/telemetry.md) for handler outcomes, rollout decisions, TCP ownership and optional cache activation. Default builds retain the TCP-only dependency graph.
+* Trace requests from admission through completion, inspect individual preparation stages and see how workers park, drain and recover. Detect a committed cache dropped before activation.
+* Enable [logging](docs/logging.md) to send typed events to the application's Eden Logger through a bounded queue. Inspect rejected log counts separately from request failures.
+* Compare the packaged applications with collection off, with metrics and with both integrations using `bash scripts/verify-package.sh --telemetry`.
+
+### 0.3.1
+
+Prepare Live Handoff for external Rust applications.
+
+* Use `live-handoff` in Cargo and `live_handoff` in Rust. Existing integrations pinned to the private `native-handoff` 0.3.0 archive can stay on that version.
+* Compare two live handlers on the same connections and roll a canary back with `bash scripts/verify-package.sh --canary`.
+* Follow the [deployment and rollback guide](docs/deploy.md) and reproduce the [latency examples](docs/latency.md) with `bash scripts/verify-package.sh --latency`.
+* Resolve the optional ShardMap 0.12.1 cache from crates.io. Source checkouts and external consumers no longer need a local override.
+
+### 0.3.0
+
+Select request handlers progressively before transferring ownership.
+
+* Preview and explicitly advance blue-green, sticky canary or Strangler Fig waves. Each exchange keeps its starting handler while peers switch independently.
+* Enforce observation and expiry limits, pause or roll back future selections and reconcile final promotion with the existing ownership decision.
+* Run the packaged rollout example with two independent builds on original TCP connections. Ordinary TCP and optional retained-cache upgrades need no rollout state.
+
+### 0.2.0
+
+Add optional retained-cache coordination.
+
+* Enable `shardmap` on the existing package to stage TCP and one Format 5 cache under one recorded decision. The TCP-only wire exchange and public entry points remain available.
+* Run two independent consumers through handoff, pre-commit abort, an incompatible cache budget and interrupted activation. The examples verify a live deadline and a fresh local counter.
+
+### 0.1.0
+
+Initial Linux TCP package.
+
+* Choose handoff, dynamic drain, selective recycling after a deadline or full connection recycling.
+* Stage an IPv4 server stream or proxy pair with bounded byte progress, an optional listener, explicit commitment and ownership readback.
+* Run independent server, proxy, policy and measurement examples. Review recovery, retained-memory limits and package provenance.

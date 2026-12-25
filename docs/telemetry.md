@@ -1,0 +1,178 @@
+# Observe a deployment with fast-telemetry
+
+Use the `telemetry` feature to answer three questions. Which handler finished each request? Why did the rollout pause? Did the successor activate and did the source receive its reply?
+
+The application owns registration, collection and export. Enable [logging](logging.md) to add a bounded queue of structured Eden Logger records to the same events. Live Handoff starts no telemetry thread, opens no metrics listener and sends no data to a collector. The default and `shardmap`-only builds omit fast-telemetry. Enabling the feature leaves plain constructors silent.
+
+## Connect a host
+
+Enable metrics on the dependency in your application's `Cargo.toml`. Include `"shardmap"` in the feature list if the service also transfers a retained cache.
+
+```toml
+[dependencies]
+live-handoff = { version = "=0.4.4", features = ["telemetry"] }
+```
+
+Register **once per runtime**, then share the handle or clone it. Repeated registration creates duplicate series. Use the re-exported fast-telemetry 0.11.0 API or pass a matching runtime the application already owns.
+
+The snippet below calls the instrumented API directly. If you copy an example that uses `#[cfg(feature = "telemetry")]`, also declare the feature in your own application's `[features]` table as `telemetry = ["live-handoff/telemetry"]`. Run the application with `--features telemetry`. Cargo evaluates that condition in the application crate. The [cache walkthrough](cache.md) shows the complete manifest.
+
+```rust
+use live_handoff::Operation;
+use live_handoff::rollout::{Handler, Limits, Outcome, Wave};
+use live_handoff::telemetry::{Telemetry, fast_telemetry::Runtime};
+use std::time::{Duration, Instant};
+
+let runtime = Runtime::new(Default::default());
+let metrics = Telemetry::register(&runtime);
+let rollout = metrics.rollout(
+    Operation { id: 41, profile: 2 },
+    Instant::now() + Duration::from_secs(600),
+    Limits {
+        window: Duration::from_secs(30),
+        min_samples: 100,
+        max_error_bps: 50,
+        max_latency: Duration::from_millis(100),
+    },
+)?;
+let mut client = rollout.register(None)?;
+rollout.advance(&Wave::Connections([client.id()].into()))?;
+
+let request = client.begin()?;
+assert_eq!(request.handler(), Handler::Candidate);
+// Dispatch to B here. Finish once, after the service knows the result.
+request.finish(Outcome::Success);
+rollout.rollback()?;
+let next = client.begin()?;
+assert_eq!(next.handler(), Handler::Source);
+next.finish(Outcome::Success);
+
+// Run this part in the application's scrape handler.
+let mut text = String::new();
+metrics.export_prometheus(&mut text);
+assert!(text.contains("live_handoff_requests_total{handler=\"candidate\"} 1\n"));
+assert!(text.contains("live_handoff_transitions_total{transition=\"rollback\"} 1\n"));
+# Ok::<(), live_handoff::rollout::Refusal>(())
+```
+
+For a structured collector, pass a `MetricVisitor` to `runtime.visit_metrics_for_scope(&SCOPE.into(), &mut visitor)`. Import `SCOPE` from `live_handoff::telemetry`. The [collector test](../tests/telemetry.rs) compares the runtime's counters and histogram totals with the text export.
+
+| Stage | Entry point with the same arguments as the ordinary API |
+| --- | --- |
+| A selects handlers | `metrics.rollout(...)` replaces `Rollout::new(...)` |
+| Either process captures or restores progress | `metrics.checkpoint(...)`, `metrics.take_unread(&mut progress)` and `metrics.flush_pending(&mut endpoint)` wrap the corresponding progress and endpoint methods |
+| A stages or tracks sockets | `metrics.upgrade(policy)` replaces `Upgrade::new(policy)` |
+| B takes a server, a proxy pair or a listener | `metrics.receive(...)` replaces `Activation::receive(...)` |
+| B takes TCP and a retained cache | `metrics.receive_cached(...)` replaces `cache::Pending::receive(...)`. Call `pending.activate()` only after the application is ready |
+
+Create a fresh runtime in B. Counters reset on process exit. Preserve the host's instance and build identity in the collector so that a final A scrape and an initial B scrape stay distinguishable. The fixed scope is `live_handoff`. Every handle clone aggregates into the same series, across deployments. There are no client, group or operation IDs, error strings, socket addresses, credential values, percentages or request contents in those labels.
+
+## Read a canary and rollback
+
+Each family below starts with `live_handoff_`. Counters are cumulative. Use interval changes during the rollout. A read can overlap a completion, so compare exact totals after work settles. Admission and recovery always use controller state and the service's ownership protocol.
+
+These histograms sum nanoseconds across requests, including concurrent requests. Treat the sums as finite 64-bit counters. A service with many long-lived requests can accumulate much more handler time than elapsed wall time. Handle counter resets and wraparound in the collector.
+
+| Family | Meaning |
+| --- | --- |
+| `requests_started_total{handler}` | Pinned exchanges by starting handler. Compare to completions after sampling settles. A forgotten guard leaves an unmatched start. |
+| `members_removed_total{reason}` | Live roster departures by `left`, `cancelled` or `forgotten`. A cancellation removes the member once. A forgotten in-flight request fences the rollout. |
+| `health_changes_total{health}` | Eligibility changes to `healthy`, `warming_up`, `insufficient_samples`, `error_limit` or `latency_limit`. A fresh window after an advance can return to warming up. The initial state contributes no change. |
+| `requests_total{handler}` | All completed guards for `source` or `candidate`, including failures and cancellations. The original assignment wins even after rollback. |
+| `failures_total{handler}` | Explicit failures plus guards dropped without `finish`. |
+| `cancellations_total{handler}` | The dropped subset of failures. The affected member is disconnected. |
+| `request_duration_nanoseconds{handler}` | Histogram of the same elapsed values in the handler's `Stats`. Includes host work, I/O and any wait while finishing. |
+| `waves_total{selection}` | Accepted advances by `blue_green`, `canary`, `connections` or `group`. A preview leaves these unchanged. |
+| `transitions_total{transition}` | Actual state changes. Pauses distinguish `manual_pause`, `error_pause`, `latency_pause` and `sample_pause`. Other values are `rollback`, `expired`, `sealed_expired`, `sealed`, `promoting`, `unconfirmed`, `promoted` and `fenced`. Polling does not repeat a transition. |
+| `refusals_total{reason}` | Rejected configuration, selection, phase, health, partial wave, in-flight work, operation, disconnected member or exhausted ID space. A refused control also contributes to its step's error count. |
+
+For a failure fraction, divide the change in failures by the change in requests for each handler. Include cancellations once. Treat a zero denominator as no evidence. This PromQL example groups replicas by handler. Scope both selectors to the deployment in a shared collector.
+
+```promql
+sum by (handler) (increase(live_handoff_failures_total[5m]))
+/
+sum by (handler) (increase(live_handoff_requests_total[5m]))
+```
+
+For a mean handler time in milliseconds, divide the increase in `request_duration_nanoseconds_sum` by the increase in `request_duration_nanoseconds_count`, then divide by 1,000,000. For a tail estimate use the cumulative buckets.
+
+```promql
+histogram_quantile(0.99,
+  sum by (handler, le) (rate(live_handoff_request_duration_nanoseconds_bucket[5m]))
+) / 1e6
+```
+
+The [rollout controller](rollout.md) checks the maximum latency, failure fraction and sample minimum in its own windows. A dashboard percentile over five minutes can miss a breach in one window. Inspect `rollout.status()` before authorizing a wave. Expiry and window rotation are observed when the controller next checks its clock.
+
+## Follow the ownership decision
+
+| Family | Meaning |
+| --- | --- |
+| `admissions_total{shape}`, `admission_errors_total{shape}` | New server or proxy flows accepted or refused by `stage` and `track`. A proxy counts as one logical flow. Resuming an existing flow adds no admission. |
+| `control_duration_nanoseconds{step}` | Histogram including errors. The `_count` series counts attempts. A cached confirmation query adds no new wire attempt. |
+| `control_errors_total{step}` | Attempts returning an error. Check the owner before any retry. |
+| `gate_duration_nanoseconds{policy}` | Finalized source `Report.elapsed` under `handoff`, `drain` or `recycle`. Timing starts when the source attempts to close the gate and ends at commit or reopening. A rejected flow count is timed even if admission stays open. An earlier profile rejection gives no sample. An unresolved attempt may have no final duration. |
+| `aborts_total` | A ready preparation explicitly aborted or dropped before a commit attempt. Inspect the owner's report and cache slot to establish successful restoration. |
+| `workers_total{event}` | Workers `parked`, `park_refused` or `resumed`, plus `finished` or `dropped` outside a gate attempt. A refused park returns the original guard. A worker can park and later resume. |
+| `gate_events_total{event}` | Admission changes through `draining`, `drain_timeout`, `parking` and `reopened`. `unconfirmed` fences A. Only the first matching reply records `confirmed`. |
+| `cache_abandoned_total{shape}` | With ShardMap, a committed participant dropped before calling `activate`. An activation error is reported separately by its step. |
+| `log_rejections_total{reason}` | With logging, rejected records by `full` or `disconnected`. The host owns draining and delivery. |
+| `connections_total{outcome}` | `drained` and `lost_worker` during gate closure, `recycled` at commit, `handed_off` on the first matched ACTIVE reply. A drain timeout can leave some connections already drained. |
+| `activations_total{shape}`, `reply_errors_total{shape}` | Successor activations for `server`, `proxy` or `listener` and the subset unable to send ACTIVE. A staged cache contributes only after activation. |
+
+The `start_rollout` step measures controller construction. Subsequent rollout steps are `register`, `preview`, `advance`, `pause`, `rollback`, `fence`, `seal`, `promote` and `confirm_rollout`. Their clocks run under the routing lock. The caller can see a longer interval including lock acquisition. The request path reuses the admission and completion timestamps and records its histogram after releasing the lock.
+
+Follow these steps to explain a long transfer.
+
+| Step | Interval |
+| --- | --- |
+| `checkpoint`, `take_unread`, `flush_pending` | Capture a checkpoint, return saved input or flush the unsent tail. No payload is copied into diagnostics. |
+| `prepare` or `prepare_cache` | Full source preparation, including startup and any abort cleanup. |
+| `start_transport` | Validate, launch B and wait for its first readiness reply. A can still serve. |
+| `quiesce`, `stage`, `await_ready` | Wait for workers, stage TCP descriptors and progress, then wait for B to accept the staged resources. |
+| `connect_cache`, `stage_cache`, `import_cache` | Establish the cache channel, stage and send on A, run the host import on B. |
+| `commit` or `commit_cache` | Commit and notify B. The cache variant includes `record_cache` for the journal write and sync. |
+| `restore_cache`, `resume` | Record abort and restore the cache, return parked workers on A. A closed gate returns an empty vector. |
+| `receive` or `receive_cache`, `activate_cache` | Accept in B. The cached participant must be activated separately before serving. |
+| `confirm_transfer` | Wait for the matching activation reply. A repeated query after confirmation reads the saved result. |
+
+Outer operations include their inner steps. Gate, source and successor intervals overlap. Adding them double counts time. Polling, immutable getters, application socket reads and writes, and host business logic produce no independent events. A status poll can discover a new phase or health state, which records that change once.
+
+If the source times out on confirmation, keep it fenced. The successor may already own the service. Follow [recovery](recovery.md) and reconcile the same operation. A successful local send alone cannot prove the peer received it. Rollback of handler selection is available only before the binding transfer decision.
+
+## Reproduce the checks
+
+```sh
+bash scripts/verify-package.sh --telemetry
+```
+
+The verifier builds independent A and B consumers from the packaged library and runs 22 cases in each of three configurations, changing only the observation features. It matches structured records to each process's histogram counts, sums and counters in the logging run. It compares replies and decisions, matches histogram sums to the service reports and checks successor activation. The [example host](../examples/common/host.rs) prints a final scrape on stderr. For one local case, run `cargo run --locked --features telemetry --example rollout -- cancel`.
+
+| Case | What to reconcile |
+| --- | --- |
+| Canary and rollback | Five requests on A and two on B. Both TCP connections survive rollback. |
+| Fail | Five completed guards and five replies. One B failure pauses rollout. The same TCP client next reaches A after rollback. |
+| Recycle | Two tracked connections recycled. A refuses a late arrival and B accepts the next client. |
+| Cancel | Five completed guards and four replies. One B cancellation accounts for one failure and an automatic pause. An advance is refused before rollback. |
+| Promote | Five requests in A's controller. The successor answers the sixth request directly after the confirmed transfer. |
+| Abandoned cache | A observes one unresolved transfer. B drops the committed participant without activating. A stays fenced. |
+| Interrupted cache | A observes one unresolved transfer. B later activates and cannot send its reply to the exited source. The same client reads the retained value once. |
+
+Keep three clocks separate. Handler time covers a request guard. Control time measures a local operation. Client round-trip time spans the write through the verified reply and requires a client clock. None alone measures availability for every connection. See [the measurement guide](latency.md) for the original two-client trials and limits.
+
+## A measured example
+
+On 25 December 2026 we ran two independent release-mode applications, A 1.0.0 and B 2.0.0, using the 0.4.0 metrics-only candidate with telemetry enabled. Both used Rust 1.93.0, fast-telemetry 0.11.0 and rustix 1.1.7. These are single Linux x86-64 loopback runs on one physical core with both hardware threads, two clients, no cache and no TLS. Use them to interpret a scrape. They do not estimate instrumentation overhead or predict a production percentile.
+
+| Canary measurement | Observed value |
+| --- | ---: |
+| A handler time across five requests, including the delayed request | 134,651 ns |
+| B handler time across two requests | 64,602 ns |
+| Advance inside the controller / at the caller | 430 ns / 860 ns |
+| First verified B round trip | 47.871 µs |
+| Rollback inside the controller / at the caller | 160 ns / 370 ns |
+| First verified A round trip after rollback | 20.580 µs |
+
+For example, the B histogram showed `_sum` of 64,602 and `_count` of 2. The mean B request guard lasted **32.301 µs**. The first B client waited **47.871 µs** for one reply. The two measurements answer different questions.
+
+In a separate promotion run the source prepared the successor in 1.261690 ms. The source gate was closed for **62.091 µs** through commit, matching `Report.elapsed` exactly. Confirmation took another 13.840 µs. The successor counted one activation and the source confirmed one handed-off stream. The client received its sixth reply on that stream.
