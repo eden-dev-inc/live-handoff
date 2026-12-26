@@ -31,6 +31,7 @@ metrics = fixture["metrics"]
 POLICY = hashlib.sha256(b"loopback/echo/1").digest()
 STOP = (2**64 - 1).to_bytes(8, "big")
 WARMUP = 8
+ROLLBACK = {"rollback", "slow-rollback"}
 
 
 def quantiles(values):
@@ -82,7 +83,10 @@ class Peer:
         self.sequence = self.confirmed = self.after = self.previous = self.spacing = 0
         self.first_after = self.first_rtt = 0
         self.samples = array("Q")
+        self.phases = {}
         self.closing = False
+        self.pending = b""
+        self.read_waits = 0
 
     def send(self):
         self.sequence += 1
@@ -93,16 +97,16 @@ class Peer:
         return self.group.sent
 
     def reply(self, measuring):
-        data = self.stream.recv(9)
-        while 0 < len(data) < 9:
-            tail = self.stream.recv(9 - len(data))
-            if not tail:
+        # Readability may indicate only a TLS control record. Preserve any
+        # partial frame across readiness events and retain the original timer.
+        while len(self.pending) < 9:
+            chunk = self.stream.recv(9 - len(self.pending))
+            if not chunk:
                 raise EOFError("short application reply")
-            data += tail
+            self.pending += chunk
         end = now()
-        if len(data) != 9:
-            raise EOFError("lost established connection")
-        sequence, build = struct.unpack("!QB", data)
+        sequence, build = struct.unpack("!QB", self.pending)
+        self.pending = b""
         if sequence < self.sequence:
             raise DuplicateReply("duplicate reply")
         if sequence > self.sequence:
@@ -110,7 +114,7 @@ class Peer:
         if build & 128:
             if not self.group.started or self.group.mode == "baseline":
                 raise ValueError("unexpected transition")
-            if build != (129 if self.group.mode == "rollback" else 130):
+            if build != (129 if self.group.mode in ROLLBACK else 130):
                 raise ValueError("wrong worker after transfer")
             self.after += 1
             if self.after == 1:
@@ -183,36 +187,108 @@ class Group:
             for _, host, _ in self.jobs.values():
                 host.sendall(self.grants)
 
+    def reconcile(self, totals):
+        """Join the two local reports by enrollment order on a common Linux clock."""
+        rollback = self.mode in ROLLBACK
+        survivor = "source" if rollback else "successor"
+        retired = "successor" if rollback else "source"
+        source, target = [read_times(self.jobs[side][1], self.size)
+                          for side in ("source", "successor")]
+        durations = bytearray()
+        for peer, left, right in zip(self.members, source, target, strict=True):
+            ready = left["ready"] if rollback else right["ready"]
+            if (right["ready"] if rollback else left["ready"]):
+                raise RuntimeError("two registered owners")
+            if not (self.started <= left["warming"] <= left["warmed"] <= left["parked"]
+                    <= left["decided"] <= ready <= self.started + peer.first_after):
+                raise RuntimeError("invalid handoff timeline")
+            peer.phases = dict(
+                setup_ns=left["warmed"] - left["warming"],
+                boundary_wait_ns=left["parked"] - left["warmed"],
+                pause_ns=ready - left["parked"],
+                decision_ns=left["decided"] - left["parked"],
+                live_replies=left["live_replies"],
+            )
+            if not rollback:
+                peer.phases.update(exit_ns=right["exit_ns"], activate_ns=right["activate_ns"])
+                if right["exit_ns"] + right["activate_ns"] > peer.phases["pause_ns"]:
+                    raise RuntimeError("exit or activation outside pause")
+            durations.extend(struct.pack("!Q", peer.phases["pause_ns"]))
+        if self.mode.startswith("slow"):
+            slow = source[-1]
+            if not (slow["slow_start"] and slow["slow_end"] - slow["slow_start"] >= 250_000_000
+                    and slow["parked"] >= slow["slow_end"]):
+                raise RuntimeError("missing slow request")
+            totals["sibling_replies_during_slow"] = sum(s["during_slow"] for s in source[:-1])
+            totals["resumed_siblings_during_slow"] = sum(s["resumed_during_slow"] > 0 for s in source[:-1])
+            totals["commits_before_slow_reply"] = sum(
+                not rollback and s["decided"] < slow["slow_end"] for s in source[:-1])
+        # Reaping a worker after the traffic window is separate from waiting
+        # for source exit, which B already did before it could serve.
+        proc, host, _ = self.jobs[retired]
+        cleanup = now()
+        if proc.wait(timeout=10) != 0:
+            raise RuntimeError(f"{retired} failed with {proc.returncode}")
+        host.close()
+        self.cleanup_ns = now() - cleanup
+        self.jobs[survivor][1].sendall(durations + struct.pack("!Q", self.cleanup_ns))
+
     def inspect(self, role, totals):
-        """Check the exact observed path and add durations from each process."""
+        """Require exact path counts and the supervisor's observed durations."""
+        rollback = self.mode in ROLLBACK
+        if self.mode != "baseline":
+            self.reconcile(totals)
         for side, (proc, _, report) in self.jobs.items():
             if proc.wait(timeout=10) != 0:
                 raise RuntimeError(f"{side} failed with {proc.returncode}")
             report.seek(0)
-            header, body = report.read().decode().split("\n", 1)
-            _, _, maximum, _, committed = header.split()
-            totals["exit_max_ns"] = max(totals["exit_max_ns"], int(maximum))
-            totals["commits_before_slow_reply"] += int(committed)
-            series = metrics["parse"](body)
+            series = metrics["parse"](report.read().decode())
             steps = []
             errors = []
+            exact = {}
             if self.mode != "baseline":
                 if side == "source":
-                    steps = ["prepare", "rollback" if self.mode == "rollback" else "commit"]
+                    steps = ["preflight", "prepare", "rollback" if rollback else "commit"]
                 else:
-                    steps = ["stage", "await_commit"]
-                    if self.mode == "rollback":
+                    steps = ["accept", "stage", "await_commit"]
+                    if rollback:
                         errors = ["await_commit"]
                     else:
                         steps += ["wait_for_exit", "reauthorize", "activate"]
+                        exact["wait_for_exit"] = sum(p.phases["exit_ns"] for p in self.members)
+                        exact["activate"] = sum(p.phases["activate_ns"] for p in self.members)
+                if (side == "source") == rollback:
+                    pause = "rollback_pause" if rollback else "promote_pause"
+                    steps += [pause, "cleanup"]
+                    exact[pause] = sum(p.phases["pause_ns"] for p in self.members)
+                    exact["cleanup"] = self.cleanup_ns
             prefix = f"tls_{role}_"
             metrics["check"](series, "control_duration_nanoseconds_count",
-                             {prefix + k: self.size for k in steps})
+                             {prefix + k: 1 if k == "cleanup" else self.size for k in steps})
             metrics["check"](series, "control_errors_total",
                              {prefix + k: self.size for k in errors})
             for k in steps:
-                totals[k + "_sum_ns"] = totals.get(k + "_sum_ns", 0) + (
-                    series["control_duration_nanoseconds_sum"][prefix + k])
+                elapsed = series["control_duration_nanoseconds_sum"][prefix + k]
+                if k in exact and elapsed != exact[k]:
+                    raise RuntimeError(f"inconsistent {k} duration")
+                totals[k + "_sum_ns"] = totals.get(k + "_sum_ns", 0) + elapsed
+
+
+def read_times(host, count):
+    # Enrollment order is local to a worker pair. Never export absolute
+    # timestamps, operation IDs or socket identifiers as metric labels.
+    fields = ("warming", "warmed", "live_replies", "parked", "decided", "ready",
+              "exit_ns", "activate_ns", "slow_start", "slow_end", "during_slow",
+              "resumed_during_slow")
+    record = struct.Struct("!" + "Q" * len(fields))
+    data = bytearray()
+    needed = record.size * count
+    while len(data) < needed:
+        chunk = host.recv(needed - len(data))
+        if not chunk:
+            raise EOFError("missing worker timing report")
+        data.extend(chunk)
+    return [dict(zip(fields, values, strict=True)) for values in record.iter_unpack(data)]
 
 
 def drive(selector, groups, targets, row):
@@ -221,6 +297,9 @@ def drive(selector, groups, targets, row):
     active = 0
     durations = []
     for peer in peers:
+        # There is only one small write outstanding per socket. A failed
+        # send aborts this trial. Never retry a possibly partial request.
+        peer.stream.setblocking(False)
         selector.register(peer.stream, selectors.EVENT_READ, peer)
         sent = peer.send()
     start = end = longest = other = 0
@@ -238,14 +317,28 @@ def drive(selector, groups, targets, row):
                 raise TimeoutError(f"{stalled} unresponsive clients")
         for key, _ in events:
             peer = key.data
-            if peer.closing:
-                selector.unregister(peer.stream)
-                # unwrap requires close_notify and rejects extra application data.
-                peer.stream.unwrap().close()
-                open_peers -= 1
-                continue
             measuring = bool(start and not end)
-            stamp = peer.reply(measuring)
+            try:
+                if peer.closing:
+                    # Require close_notify and reject extra application data.
+                    raw = peer.stream.unwrap()
+                    selector.unregister(key.fd)
+                    raw.close()
+                    open_peers -= 1
+                    continue
+                stamp = peer.reply(measuring)
+            except (ssl.SSLWantReadError, ssl.SSLWantWriteError) as exc:
+                # A KeyUpdate can wake the driver before the next reply.
+                # Let other peers progress instead of waiting on this one.
+                interest = (selectors.EVENT_READ if isinstance(exc, ssl.SSLWantReadError)
+                            else selectors.EVENT_WRITE)
+                if key.events != interest:
+                    selector.modify(peer.stream, interest, peer)
+                if not peer.closing:
+                    peer.read_waits += 1
+                continue
+            if key.events != selectors.EVENT_READ:
+                selector.modify(peer.stream, selectors.EVENT_READ, peer)
             if measuring:
                 group = groups[active]
                 longest = max(longest, stamp - max(sent, start))
@@ -281,9 +374,11 @@ def drive(selector, groups, targets, row):
         raise RuntimeError("incomplete measurement window")
     row.update(
         window_ns=end - start, all_waiting_ns=longest,
+        read_waits=sum(p.read_waits for p in peers),
         group_waiting_ns=max(g.silence for g in groups),
         other_replies_first_group=other,
         measured_replies=sum(len(p.samples) for p in peers),
+        rtt_ns=quantiles(rtt for p in peers for rtt in p.samples),
         worst_rtt_ns=quantiles(max(p.samples) for p in peers),
         worst_spacing_ns=quantiles(p.spacing for p in peers),
         wave_ns=durations,
@@ -300,7 +395,7 @@ def drive(selector, groups, targets, row):
 
 def trial(builds, role, count, mode, trial_id, size, per_client, targets=None):
     row = dict(role=role, connections=count, group_size=min(count, size), mode=mode,
-               trial=trial_id, exit_max_ns=0, commits_before_slow_reply=0)
+               trial=trial_id)
     groups = []
     with contextlib.ExitStack() as stack:
         try:
@@ -309,7 +404,7 @@ def trial(builds, role, count, mode, trial_id, size, per_client, targets=None):
             ctx = fixture["peer_context"](inbound)
             with socket.create_server(("127.0.0.1", 0)) as listener:
                 for start in range(0, count, size):
-                    choice = "promote" if start and mode == "slow" else mode
+                    choice = {"slow": "promote", "slow-rollback": "rollback"}.get(mode, mode) if start else mode
                     group = Group(stack, builds, role, choice, len(groups), min(count - start, size))
                     groups.append(group)
                     group.enroll(stack, ctx, inbound, listener)
@@ -318,13 +413,20 @@ def trial(builds, role, count, mode, trial_id, size, per_client, targets=None):
             for group in groups:
                 group.inspect(role, row)
             peers = [member for g in groups for member in g.members]
+            if mode != "baseline":
+                for phase in peers[0].phases:
+                    if phase != "live_replies":
+                        row[phase] = quantiles(p.phases[phase] for p in peers)
+                row["live_replies"] = sum(p.phases["live_replies"] for p in peers)
+                row["live_sockets"] = sum(p.phases["live_replies"] > 0 for p in peers)
+                row["cleanup_ns"] = quantiles(g.cleanup_ns for g in groups)
             if per_client:
                 for index, p in enumerate(peers):
                     print(json.dumps(dict(index=index, samples=len(p.samples), rtt_ns=quantiles(p.samples),
                                           first_after_ns=p.first_after or None,
                                           first_after_rtt_ns=p.first_rtt or None,
                                           spacing_ns=p.spacing, trial=trial_id, role=role,
-                                          connections=count, mode=mode)), file=per_client)
+                                          connections=count, mode=mode, **p.phases)), file=per_client)
                 per_client.flush()
             # Only a complete, in-order transcript on the original sockets
             # can reach this point. Any detected error aborts the trial below.
@@ -363,7 +465,7 @@ def main(args):
                           openssl=ssl.OPENSSL_VERSION, python=sys.version.split()[0],
                           available_cpus=len(os.sched_getaffinity(0)),
                           nofile=resource.getrlimit(resource.RLIMIT_NOFILE)[0],
-                          warmups=WARMUP)), flush=True)
+                          warmups=WARMUP, clock="CLOCK_MONOTONIC", schema=2)), flush=True)
     os.umask(0o077)
     with contextlib.ExitStack() as stack:
         per_client = stack.enter_context(args.per_client.open("x")) if args.per_client else None
@@ -382,6 +484,7 @@ def main(args):
                     run("rollback")
                     if index == 1 and count == 256:
                         run("slow")
+                        run("slow-rollback")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,11 @@
 //! The supervisor must admit both builds and authorize each transfer. A raw
 //! [`crate::Flow`] cannot preserve a terminating endpoint's TLS state.
 //!
+//! For live setup, run `profile.preflight(...)` on a clone of the enrollment
+//! profile while the original endpoint continues handling requests. Hand
+//! the result to `owner.prepare_with(...)` at a safe boundary. The receiver
+//! runs `receive` in both the one-call and split paths.
+//!
 //! With the `telemetry` feature, attach a shared handle on each worker via
 //! `profile.with_observer(std::sync::Arc::new(metrics.clone()))`. Both roles
 //! report control steps through the same metrics and bounded logging queue.
@@ -16,7 +21,7 @@
 pub use rustls;
 pub use rustls::client::handoff as client;
 pub use rustls::handoff::{
-    BufferSizes, Endpoint, Error, Grant, Observer, Phase, Prepared, Refused, Worker,
+    BufferSizes, Endpoint, Error, Grant, Observer, Phase, Prepared, Refused, Setup, Worker,
 };
 pub use rustls::server::handoff as server;
 

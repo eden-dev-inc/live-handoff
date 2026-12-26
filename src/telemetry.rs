@@ -537,6 +537,69 @@ impl Telemetry {
     }
 }
 
+/// Final observation by the host of a single parked TLS endpoint.
+///
+/// An error during live setup has no pause. The profile reports that error
+/// directly. Use `Failed` only when a parked connection has no usable owner.
+#[cfg(feature = "tls")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TlsOutcome {
+    /// B has activated and is ready for dispatch.
+    Promoted,
+    /// A is serving again after an explicit rollback.
+    RolledBack,
+    /// A is serving again after a pre-commit refusal.
+    Refused,
+    /// Time to terminal failure or uncertainty, with no confirmed recovery.
+    Failed,
+}
+
+#[cfg(feature = "tls")]
+impl Telemetry {
+    /// Record one observation from the supervisor, once per parked endpoint.
+    ///
+    /// Start when A stops serving this socket. Stop when the selected owner
+    /// can serve, including any required exit, checks, flush and registration.
+    /// For a failure stop when the failure is known. Its duration goes into
+    /// a separate error series. Measure both ends on one monotonic clock.
+    /// Do not sum worker phases or subtract setup from a request duration.
+    pub fn record_tls_outcome(
+        &self,
+        endpoint: crate::tls::Endpoint,
+        outcome: TlsOutcome,
+        elapsed: Duration,
+    ) {
+        use crate::tls::Endpoint;
+        let step = match (endpoint, outcome) {
+            (Endpoint::Server, TlsOutcome::Promoted) => Step::TlsServerPromotePause,
+            (Endpoint::Server, TlsOutcome::RolledBack) => Step::TlsServerRollbackPause,
+            (Endpoint::Server, TlsOutcome::Refused) => Step::TlsServerRefusedPause,
+            (Endpoint::Server, TlsOutcome::Failed) => Step::TlsServerFailedAttempt,
+            (Endpoint::Client, TlsOutcome::Promoted) => Step::TlsClientPromotePause,
+            (Endpoint::Client, TlsOutcome::RolledBack) => Step::TlsClientRollbackPause,
+            (Endpoint::Client, TlsOutcome::Refused) => Step::TlsClientRefusedPause,
+            (Endpoint::Client, TlsOutcome::Failed) => Step::TlsClientFailedAttempt,
+        };
+        self.control(step, outcome != TlsOutcome::Failed, elapsed);
+    }
+
+    /// Record deferred host cleanup, once per actual cleanup operation.
+    /// Any work required to resume service belongs inside the pause.
+    pub fn record_tls_cleanup(
+        &self,
+        endpoint: crate::tls::Endpoint,
+        success: bool,
+        elapsed: Duration,
+    ) {
+        use crate::tls::Endpoint;
+        let step = match endpoint {
+            Endpoint::Server => Step::TlsServerCleanup,
+            Endpoint::Client => Step::TlsClientCleanup,
+        };
+        self.control(step, success, elapsed);
+    }
+}
+
 /// Attach this handle to either TLS profile with `with_observer`.
 /// The role and phase map to a fixed control step. No callback receives
 /// the grant, endpoint state, peer address or an error string.
@@ -567,6 +630,23 @@ impl crate::tls::Observer for Telemetry {
             (Endpoint::Client, Phase::WaitForExit) => Step::TlsClientWaitForExit,
             (Endpoint::Client, Phase::Reauthorize) => Step::TlsClientReauthorize,
             (Endpoint::Client, Phase::Activate) => Step::TlsClientActivate,
+        };
+        self.control(step, success, elapsed);
+    }
+
+    fn observe_setup(
+        &self,
+        endpoint: crate::tls::Endpoint,
+        stage: crate::tls::Setup,
+        success: bool,
+        elapsed: Duration,
+    ) {
+        use crate::tls::{Endpoint, Setup};
+        let step = match (endpoint, stage) {
+            (Endpoint::Server, Setup::Preflight) => Step::TlsServerPreflight,
+            (Endpoint::Server, Setup::Accept) => Step::TlsServerAccept,
+            (Endpoint::Client, Setup::Preflight) => Step::TlsClientPreflight,
+            (Endpoint::Client, Setup::Accept) => Step::TlsClientAccept,
         };
         self.control(step, success, elapsed);
     }

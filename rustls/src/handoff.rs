@@ -68,11 +68,21 @@ pub enum Endpoint {
     Client,
 }
 
+/// Work on the dedicated control connection, separate from application I/O.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Setup {
+    /// Source authenticates the replacement without parking an endpoint.
+    Preflight,
+    /// Receiver authenticates the source. Included in [Phase::Stage].
+    Accept,
+}
+
 /// A measured worker action. A successful commit alone does not establish
 /// that the successor can serve.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
-    /// Source offers an endpoint and waits for readiness.
+    /// Source offers current state and waits for readiness. The original
+    /// one-call API also establishes the control channel in this phase.
     Prepare,
     /// Source drops the prepared channel and recovers its endpoint.
     Rollback,
@@ -97,6 +107,9 @@ pub enum Phase {
 pub trait Observer: Send + Sync {
     /// Record one completed attempt using only bounded, non-identifying fields.
     fn observe(&self, endpoint: Endpoint, stage: Phase, success: bool, elapsed: Duration);
+
+    /// Measure setup separately without changing the original phase sequence.
+    fn observe_setup(&self, _: Endpoint, _: Setup, _: bool, _: Duration) {}
 }
 
 #[derive(Clone)]
@@ -111,21 +124,32 @@ impl Measurements {
         stage: Phase,
         action: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.time(stage, action, Result::is_ok)
+        self.time(action, |sink, result, elapsed| {
+            sink.observe(self.endpoint, stage, result.is_ok(), elapsed)
+        })
+    }
+
+    pub(crate) fn setup<T>(
+        &self,
+        stage: Setup,
+        action: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.time(action, |sink, result, elapsed| {
+            sink.observe_setup(self.endpoint, stage, result.is_ok(), elapsed)
+        })
     }
 
     fn time<T>(
         &self,
-        phase: Phase,
         action: impl FnOnce() -> T,
-        succeeded: impl FnOnce(&T) -> bool,
+        report: impl FnOnce(&dyn Observer, &T, Duration),
     ) -> T {
         let Some(observer) = &self.observer else {
             return action();
         };
         let start = Instant::now();
         let result = action();
-        observer.observe(self.endpoint, phase, succeeded(&result), start.elapsed());
+        report(observer.as_ref(), &result, start.elapsed());
         result
     }
 }
@@ -222,6 +246,16 @@ impl<T> Refused<T> {
     }
 }
 
+/// An authenticated, single-use worker channel bound to a supervisor grant.
+///
+/// This owns no application socket or snapshot. Drop it to cancel setup and
+/// keep serving. A new attempt needs a new grant and channel.
+#[must_use = "consume at a safe boundary or drop to cancel setup"]
+pub struct Preflight<G> {
+    pub(crate) grant: G,
+    pub(crate) channel: Channel<ServerConnection>,
+}
+
 /// A parked owner with a staged, inactive successor.
 #[must_use = "commit or roll back the prepared connection"]
 pub struct Prepared<T> {
@@ -251,8 +285,12 @@ impl<T> Prepared<T> {
 
     /// Close the control connection and return the original owner to service.
     pub fn rollback(self) -> T {
-        self.measurements
-            .time(Phase::Rollback, || drop(self.channel), |_| true);
+        self.measurements.time(
+            || drop(self.channel),
+            |sink, _, elapsed| {
+                sink.observe(self.measurements.endpoint, Phase::Rollback, true, elapsed)
+            },
+        );
         self.owner
     }
 

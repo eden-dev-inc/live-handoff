@@ -20,6 +20,8 @@ The replacement can serve only after observing a commit and source exit, passing
 
 Anneal checks one pure function in the fork, compiled in isolation. The trace model assumes the worker code dispatches the actions as specified. In particular, a source consumes its owner before sending, rollback consumes the prepared handle, and the receiver starts at the commit check. The model assumes authentic signals for this grant, truthful process observations, correct policy results and a supervisor that prevents competing access. It makes no claim about TLS cryptography, Linux, the compiler, a particular deployed binary, availability or how long the handoff takes.
 
+Live preflight runs while the source still owns the application endpoint. The split API enters the existing prepared state only after capture and readiness. The trace abstracts setup and continued service on A. It does not prove the scheduling or timing of these steps.
+
 The source check pins the Rust decision, its driver, both callers, the source and buffer boundaries, and the Lean inputs. A digest match alone does not run a proof. The [two-build example](../../docs/tls.md#try-both-roles) exercises the actual sockets and both role-specific checks. In the revocation case the replacement has permission to stage, then fails reauthorization after source exit. The connection closes.
 
 ## Run from a checkout
@@ -46,7 +48,7 @@ The Live Handoff archive contains these proof sources and the checker. The match
 
 ```sh
 python3 -IB live-handoff-0.5.0/verification/tls/verify.py \
-  --fork live-handoff-rustls-0.1.2 --output "$review/packaged"
+  --fork live-handoff-rustls-0.1.3 --output "$review/packaged"
 ```
 
 Use the full check on the exact release pair before uploading either crate. After any input change, review the statement, both Rust callers and the enum order before updating [sources.json](sources.json) and checking the new pair.

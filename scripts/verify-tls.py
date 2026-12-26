@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from time import monotonic_ns
 
 
 def openssl(*args):
@@ -51,34 +52,69 @@ def digest(path):
 metrics = runpy.run_path(str(Path(__file__).with_name("verify-telemetry.py")))
 
 
-def check_observations(mode, role, side, case, body):
+def check_observations(mode, role, side, case, body, intervals):
     if mode == "plain":
         if body:
             raise RuntimeError("Unexpected output from the plain worker")
         return
     prefix = f"tls_{role}_"
-    refused = case in {"refuse", "over-limit"}
+    live = case.startswith("live-")
+    case = case.removeprefix("live-")
+    refused = case in {"refuse", "over-limit", "misbound"}
+    recovered = refused or case in {"rollback", "declined"}
+    steps, errors = [], []
     if side == "source":
-        steps = ["prepare"]
-        if not refused:
-            steps.append("rollback" if case == "rollback" else "commit")
+        if live:
+            steps.append("preflight")
+        if case == "declined":
+            errors.append("preflight")
+        else:
+            steps.append("prepare")
+            if refused:
+                errors.append("prepare")
+            else:
+                steps.append("rollback" if case == "rollback" else "commit")
     else:
-        steps = ["stage"]
-        if not refused:
+        if case != "declined" and (live or case != "refuse"):
+            steps.append("accept")
+            if case == "over-limit" and not live:
+                # The legacy source refuses before opening control TLS.
+                errors.append("accept")
+        steps.append("stage")
+        if case == "declined" or refused:
+            errors.append("stage")
+        else:
             steps.append("await_commit")
-            if case != "rollback":
+            if case == "rollback":
+                errors.append("await_commit")
+            else:
                 steps += ["wait_for_exit", "reauthorize"]
-                if case != "revoked":
+                if case == "revoked":
+                    errors.append("reauthorize")
+                else:
                     steps.append("activate")
-    failed = refused or (side == "successor" and case in {"rollback", "revoked"})
+    if (side == "source") == recovered:
+        if case == "revoked":
+            steps.append("failed_attempt")
+            errors.append("failed_attempt")
+        elif case == "rollback":
+            steps.append("rollback_pause")
+        elif refused:
+            steps.append("refused_pause")
+        elif case != "declined":
+            steps.append("promote_pause")
+        steps.append("cleanup")
     labels = [prefix + step for step in steps]
-    errors = labels[-1:] if failed else []
+    errors = [prefix + step for step in errors]
     reports = re.findall(rf"^# BEGIN {side}\n(.*?)^# END {side}$", body, re.M | re.S)
     if len(reports) != 1:
         raise RuntimeError("Expected one worker report")
     series = metrics["parse"](reports[0])
     metrics["check"](series, "control_duration_nanoseconds_count", labels)
     metrics["check"](series, "control_errors_total", errors)
+    if intervals:
+        for step, duration in intervals.items():
+            assert series["control_duration_nanoseconds_sum"][prefix + step] == duration
     logs = metrics["log_blocks"](body)
     if mode == "telemetry":
         assert not logs
@@ -92,7 +128,7 @@ def check_observations(mode, role, side, case, body):
 
 
 @contextlib.contextmanager
-def worker(binary, role, side, case, tcp, mode):
+def worker(binary, role, side, case, tcp, mode, intervals):
     host, child = socket.socketpair()
     with host, child, tempfile.TemporaryFile() as report:
         host.settimeout(20)
@@ -109,7 +145,7 @@ def worker(binary, role, side, case, tcp, mode):
             if proc.wait(timeout=10) != 0:
                 raise RuntimeError(f"{side} exited with {proc.returncode}")
             report.seek(0)
-            check_observations(mode, role, side, case, report.read().decode())
+            check_observations(mode, role, side, case, report.read().decode(), intervals)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -139,23 +175,38 @@ def peer_context(inbound):
     return ctx
 
 
-def exercise(old, new, role, case, mode):
-    # There is only one TCP accept. Drop the listener before either worker starts.
+def exercise(old, new, role, scenario, mode):
+    live = scenario.startswith("live-")
+    case = scenario.removeprefix("live-")
+    # One application connection. The mismatch test also supplies a dormant
+    # unrelated socket. No listener remains open when either worker starts.
     with socket.create_server(("127.0.0.1", 0)) as listener:
         dialed = socket.create_connection(listener.getsockname(), timeout=20)
         accepted, _ = listener.accept()
+        if case == "misbound":
+            other = socket.create_connection(listener.getsockname(), timeout=20)
+            alternate, _ = listener.accept()
     inbound = role == "server"
     app, peer = (accepted, dialed) if inbound else (dialed, accepted)
     app.setblocking(True)
     peer.settimeout(20)
     ctx = peer_context(inbound)
-    rollback = case in {"refuse", "rollback", "over-limit"}
+    rollback = case in {"refuse", "rollback", "over-limit", "misbound", "declined"}
     buffered = case in {"buffered", "over-limit"}
-    cookie = int.from_bytes(app.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_COOKIE", 57), 8),
+    duplicate = alternate if case == "misbound" else app
+    cookie = int.from_bytes(duplicate.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_COOKIE", 57), 8),
                             sys.byteorder)
-    with app, peer, worker(old, role, "source", case, app, mode) as (a, left), \
-            worker(new, role, "successor", case, app, mode) as (b, right):
+    source_report, receiver_report = {}, {}
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(app)
+        stack.enter_context(peer)
+        if case == "misbound":
+            stack.enter_context(alternate)
+            stack.enter_context(other)
+        a, left = stack.enter_context(worker(old, role, "source", scenario, app, mode, source_report))
+        b, right = stack.enter_context(worker(new, role, "successor", scenario, duplicate, mode, receiver_report))
         app.close()
+        duplicate.close()
         # The supervisor binds both workers to the original socket, identities
         # and policy. Each gets its grant directly over its own inherited channel.
         grant = struct.pack("!32s32sQ32sI32s32sI32s32s32s",
@@ -171,12 +222,32 @@ def exercise(old, new, role, case, mode):
             expected = Path("server.der" if inbound else "client.der").read_bytes()
             if stream.getpeercert(binary_form=True) != expected:
                 raise RuntimeError("Unexpected application identity")
-            stream.sendall(b"ABC" if buffered else b"A")
+            stream.sendall(b"ABC" if buffered and not live else b"A")
             expect(stream, b"B")  # Build 1 answered A.
             expect(left, b"P")
             right.sendall(grant)
+            first = 1
+            if live:
+                expect(right, b"D")
+                expect(left, b"W")
+                # B cannot even start control TLS until both replies arrive.
+                for byte in b"BC":
+                    stream.sendall(bytes([byte]))
+                    expect(stream, bytes([byte + 1]))
+                expect(left, b"F")
+                right.sendall(b"G")
+                first = 3
+                if case != "declined":
+                    expect(left, b"H")
+                    stream.sendall(b"DEF" if buffered else b"D")
+                    expect(stream, b"E")
+                    first += 1
+            if case != "declined":
+                expect(left, b"S")
+                start = monotonic_ns()
             if rollback:
                 expect(left, b"R")
+                ready = monotonic_ns()
                 expect(right, b"N")
             else:
                 expect(left, b"C")
@@ -189,26 +260,46 @@ def exercise(old, new, role, case, mode):
                     # Commit is irreversible. The final policy check denied B.
                     # Losing this connection must not produce a second owner.
                     expect(right, b"N")
-                    try:
-                        if stream.recv(1):
-                            raise RuntimeError("Unexpected reply after revocation")
-                    except ssl.SSLEOFError:
-                        pass  # No active endpoint remains to send close_notify.
+                    ready = monotonic_ns()
                 else:
                     expect(right, b"A")
-            if case != "revoked":
-                finish(stream, buffered, rollback)
-    Path("transfer.sock").unlink()
+                    ready = monotonic_ns()
+            # Only the test supervisor needs these notification times. They
+            # include the deliberate hold and are never benchmark inputs.
+            report, target = (source_report, left) if rollback else (receiver_report, right)
+            if case != "declined":
+                step = ("failed_attempt" if case == "revoked" else
+                        "rollback_pause" if case == "rollback" else
+                        "refused_pause" if rollback else "promote_pause")
+                report[step] = ready - start
+            cleanup = monotonic_ns()
+            Path("transfer.sock").unlink()
+            report["cleanup"] = monotonic_ns() - cleanup
+            if mode != "plain":
+                for duration in report.values():
+                    target.sendall(duration.to_bytes(8, "big"))
+            if case == "revoked":
+                # B still holds its dormant stdin descriptor until reporting
+                # completes. Check EOF only after delivering the observation.
+                try:
+                    if stream.recv(1):
+                        raise RuntimeError("Unexpected reply after revocation")
+                except ssl.SSLEOFError:
+                    pass  # No active endpoint remains to send close_notify.
+            else:
+                finish(stream, first, buffered, rollback)
     owner = "closed" if case == "revoked" else "source" if rollback else "successor"
     if mode == "plain":
-        print(f"tls role={role} case={case} replies={1 if case == 'revoked' else 9} owner={owner}")
+        replies = first if case == "revoked" else first + 8
+        print(f"tls role={role} case={scenario} replies={replies} owner={owner}")
 
 
-def finish(stream, buffered, rollback):
-    stream.sendall(b"DEFGHI" if buffered else b"BCDEFGHI")
-    expect(stream, b"CDEFGHIJ" if rollback else b"DEFGHIJK")
+def finish(stream, first, buffered, rollback):
+    requests = bytes(range(65 + first, 65 + first + 8))
+    stream.sendall(requests[2:] if buffered else requests)
+    expect(stream, bytes(byte + (1 if rollback else 2) for byte in requests))
     # Both sides must exchange close_notify. Reject truncation and
-    # leftover application bytes, even if all nine replies arrived.
+    # leftover application bytes, even if all replies arrived.
     stream.unwrap().close()
 
 
@@ -218,11 +309,18 @@ def main(old, new, mode="plain"):
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         identities()
+        original = ("idle", "buffered", "over-limit", "update", "rollback", "refuse", "revoked")
+        live = tuple("live-" + case for case in (*original, "misbound", "declined"))
+        scenarios = original + live
         for role in ("server", "client"):
-            for case in ("idle", "buffered", "over-limit", "update", "rollback", "refuse", "revoked"):
-                exercise(old, new, role, case, mode)
+            for case in scenarios:
+                try:
+                    exercise(old, new, role, case, mode)
+                except Exception as exc:
+                    exc.add_note(f"{role} {case} ({mode})")
+                    raise
     if mode != "plain":
-        print(f"TLS {mode} verified 14 ownership scenarios and their observed steps")
+        print(f"TLS {mode} verified {2 * len(scenarios)} ownership scenarios and their observed steps")
 
 
 if __name__ == "__main__":

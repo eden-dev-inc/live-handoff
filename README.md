@@ -10,7 +10,7 @@ Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rol
 
 **TLS termination** is available in the `0.5.0` source candidate. Use [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) to move an enrolled TLS 1.3 server or client connection between workers. This requires mutual authentication, compatible builds and a trusted supervisor. The published 0.4.4 crate supports plain TCP and opaque relays.
 
-See [TLS worker timings](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results-from-the-050-candidate) for client waits at 1, 256 and 4,096 open connections. A committed endpoint still waits for its source process to exit. The [optional telemetry integration](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) records that wait separately from preparation and activation.
+Compare [client waits and per-socket pauses](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results-from-the-050-candidate) at 1, 256 and 4,096 open connections. With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. The [optional telemetry integration](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) times the pause from parking a socket until its owner can serve again. Promotion includes the required wait for A to exit.
 
 ## Add it to a service
 
