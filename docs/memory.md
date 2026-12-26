@@ -11,7 +11,8 @@ TCP-only upgrades leave ordinary caches cold. With the optional `shardmap` featu
 | Listener moved with `with_listener` | The same listener and its pending accept queue | Start accepting once. Check that arrivals can tolerate the pause. |
 | `Arc<T>`, `Weak<T>`, `Box<T>`, references, raw pointers and shared ownership counts | No inherited objects, aliases or reference counts | Encode logical values or stable identifiers and rebuild any object graph in B. |
 | Stack locals, globals, `String`, `Vec`, ordinary `HashMap`, private heap caches | Only data explicitly reconstructed by the application | Decide what to persist, reload, recompute or discard. |
-| Tasks, threads, locks, timers, channels, runtime registrations, TLS state, pending work | No automatic recreation | Rebuild workers and timers. Drain connections with unsupported protocol state. Resolve unfinished effects independently. |
+| Enrolled TLS connections | Only with the [TLS feature](tls.md) | The fork transfers supported TLS state through its authenticated protocol. A cache never holds this state. |
+| Tasks, threads, locks, timers, channels, runtime registrations, other TLS state, pending work | No automatic recreation | Rebuild workers and timers. Drain connections with unsupported protocol state. Resolve unfinished effects independently. |
 | Eligible ShardMap backing under `prepare_cached` | Live encoded keys and values, native table and slot state, original expiry deadlines and format-specific accounting | Qualify both builds and the mapping. Reopen compatible typed views. |
 
 An `Arc` shares ownership of an allocation within a process. Another process cannot recover that allocation by learning its address or strong count. Even a new `Arc` containing the same bytes has a different lifetime. See [Rust shared ownership](https://doc.rust-lang.org/std/sync/struct.Arc.html).

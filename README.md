@@ -2,43 +2,47 @@
 
 **A/B deploy Rust services on live TCP connections.** Route selected requests to a second build, observe what happens, then promote or roll back. A slow client can finish on the original build while another client tries the new one.
 
-Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/LICENSE) · [0.4.4 on crates.io](https://crates.io/crates/live-handoff/0.4.4)
+Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.com/eden-dev-inc/live-handoff/blob/main/LICENSE) · [0.4.4 on crates.io](https://crates.io/crates/live-handoff/0.4.4)
 
-[Deploy and roll back](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/deploy.md) · [Measured latency](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/latency.md) · [TCP policies](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/policies.md) · [Memory limits](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/memory.md) · [Recovery](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/recovery.md)
+[Deploy and roll back](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/deploy.md) · [Measured latency](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) · [TCP policies](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md) · [Memory limits](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/memory.md) · [Recovery](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/recovery.md)
 
-Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/rollout.md)** to change handlers at request boundaries. The original process keeps the sockets and controls application effects. Use **[TCP handoff](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/policies.md)** to move one server connection or one proxy pair to a cooperating replacement process. Your application defines safe stopping points and rebuilds process-local state.
+Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md)** to change handlers at request boundaries. The original process keeps the sockets and controls application effects. Use **[TCP handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md)** to move one server connection or one proxy pair to a cooperating replacement process. Your application defines safe stopping points and rebuilds process-local state.
+
+**TLS termination** is available in the `0.5.0` source candidate. Use [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) to move an enrolled TLS 1.3 server or client connection between workers. This requires mutual authentication, compatible builds and a trusted supervisor. The published 0.4.4 crate supports plain TCP and opaque relays.
 
 ## Add it to a service
 
-Add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
+For the published version, add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
 
 ```toml
 [dependencies]
 live-handoff = { version = "=0.4.4" }
 ```
 
-Run `cargo check` and import the crate as `live_handoff`. Keep your application's `Cargo.lock` with the build. To try a local change, follow [Install from source](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/provenance.md#install-from-source).
+Run `cargo check` and import the crate as `live_handoff`. Keep your application's `Cargo.lock` with the build. To try a local change, follow [Install from source](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source).
 
 | To add | Cargo feature | What the host provides |
 | --- | --- | --- |
-| [Retained cache](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/cache.md) | `shardmap` | Compatible mapped state and a recovery plan |
-| [Metrics](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/telemetry.md) | `telemetry` | A fast-telemetry runtime and exporter |
-| [Structured events](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/logging.md) | `logging` | An Eden Logger writer and a bounded queue. Includes metrics. |
+| [Retained cache](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/cache.md) | `shardmap` | Compatible mapped state and a recovery plan |
+| [Metrics](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md) | `telemetry` | A fast-telemetry runtime and exporter |
+| [Structured events](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/logging.md) | `logging` | An Eden Logger writer and a bounded queue. Includes metrics. |
 
-These features are optional. For example, add `, features = ["logging", "shardmap"]` after the version string to enable all three. The default build has no logger, metrics runtime or cache dependency.
+These features are optional in 0.4.4. For example, add `, features = ["logging", "shardmap"]` after the version string to enable all three. The default build has no TLS, logger, metrics runtime or cache dependency.
 
 ## Try it locally
 
-Run the two-build canary on Linux x86-64 with Rust and Cargo, Git, Bash, GNU coreutils, Python 3.12 and a system linker. Cargo downloads dependencies from crates.io. The example uses loopback TCP. You can run it as an ordinary user without a running service.
+Run the two-build canary on Linux x86-64 with Rust and Cargo, Git, Bash, GNU coreutils, Python 3.12 and a C toolchain and CMake for building the workspace packages. Cargo downloads dependencies from crates.io. The example uses loopback TCP. You can run it as an ordinary user without a running service.
 
 ```sh
-git clone --branch v0.4.4 https://github.com/eden-dev-inc/live-handoff.git
+git clone https://github.com/eden-dev-inc/live-handoff.git
 cd live-handoff
 git rev-parse HEAD
 bash scripts/verify-package.sh --canary
 ```
 
-Already in a clean checkout? Run just the last command. It packages this source and builds [two independent applications](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/examples/rollout.rs).
+For the two-build TLS example, install OpenSSL and run `bash scripts/verify-package.sh --tls`. The example checks both roles against a local peer.
+
+The canary check packages this source and builds [two independent applications](https://github.com/eden-dev-inc/live-handoff/blob/main/examples/rollout.rs).
 
 The example opens two connections to build A. One client starts a request and waits before sending its last byte. The operator selects a 50% canary, previews the two assignments, then starts the rollout. The demo verifies which executable answers each request.
 
@@ -51,20 +55,21 @@ The example opens two connections to build A. One client starts a request and wa
 
 Look for `phase=RolledBack requests=7` on standard output. The `canary_ns` line on standard error reports startup, routing changes and the first replies. The demo checks every result and rejects duplicate replies. Both original connections stay open through rollback. This example picks one of two clients using a fixed operation ID. In a real deployment a percentage selects buckets, so small cohorts can be uneven.
 
-The [rollout controller](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/rollout.md) also supports blue-green deployment, named connections and trusted groups. A owns the sockets and application effects until final promotion. Routing new requests to B and transferring ownership to B are separate decisions.
+The [rollout controller](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md) also supports blue-green deployment, named connections and trusted groups. A owns the sockets and application effects until final promotion. Routing new requests to B and transferring ownership to B are separate decisions.
 
 ## Plan a deployment
 
-Read the [operator walkthrough](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/deploy.md) for a 5% → 25% → 100% rollout, a rollback with a request in flight and the point where recovery requires a new deployment. The [controller guide](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/rollout.md) shows how to choose a build for each request. The host owns dispatch, authorization and timeouts.
+Read the [operator walkthrough](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/deploy.md) for a 5% → 25% → 100% rollout, a rollback with a request in flight and the point where recovery requires a new deployment. The [controller guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md) shows how to choose a build for each request. The host owns dispatch, authorization and timeouts.
 
-Run `bash scripts/verify-package.sh --latency` to compare 11 trials on your machine. In the 0.3.1 two-client loopback demo the median first reply after rollback took **20.300 µs**. A separate one-socket process replacement took **1.148 ms** through confirmation. A service with thousands of connections can pause for seconds even when all sockets survive. See [the measurements and their limits](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/latency.md) before setting a deadline.
+Run `bash scripts/verify-package.sh --latency` to compare 11 trials on your machine. In the 0.3.1 two-client loopback demo the median first reply after rollback took **20.300 µs**. A separate one-socket process replacement took **1.148 ms** through confirmation. A service with thousands of connections can pause for seconds even when all sockets survive. See [the measurements and their limits](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) before setting a deadline.
 
 ## Choose a connection policy
 
-Choose how to handle existing connections before starting an upgrade. See the [policy guide](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/policies.md) for complete examples.
+Choose how to handle existing connections before starting an upgrade. See the [policy guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md) for complete examples.
 
 | Situation | Selection |
 | --- | --- |
+| Keep a mutually authenticated TLS endpoint enrolled before the handshake | [`tls` in the source candidate](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) |
 | Keep one server stream or both legs of one byte proxy | `Connections::handoff()` |
 | Let finite requests finish, abort on timeout | `Connections::drain(Duration::from_secs(30))` |
 | Force only the connections left at the deadline | `Connections::drain(limit).on_timeout(Timeout::RecycleRemaining)` |
@@ -123,7 +128,7 @@ bash scripts/verify-package.sh
 ```
 
 * **Server and proxy.** The client completes a partial request after A exits. The proxy retains both legs, finishes a partial send and preserves a half-close. Try `server -- refuse` or `proxy -- abort` to keep A serving.
-* **Cache.** After A exits, the client reads 41 on its original connection. The retained value keeps its expiry. B's local `Arc<AtomicU64>` starts at zero. See the [cache walkthrough](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/cache.md).
+* **Cache.** After A exits, the client reads 41 on its original connection. The retained value keeps its expiry. B's local `Arc<AtomicU64>` starts at zero. See the [cache walkthrough](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/cache.md).
 * **Timing.** Run `cargo run --locked --release --example measure` to compare steady-state round trips with the time spent preparing and committing a replacement. A connection can survive a pause in replies. Measure that pause under your workload before setting a latency target.
 
 ## Compatibility
@@ -140,10 +145,10 @@ bash scripts/verify-package.sh
 
 ## What the ownership proof covers
 
-When the host loses a transfer reply, a late cancellation must never reopen the old worker. The [Anneal and Lean guide](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/verification/confirmation/README.md) shows how to reproduce the proof for all 12 inputs to the pending-transfer decision and how a deliberately unsafe rollback fails it. The host still has to authenticate reports and establish exclusive ownership. The proof covers the decision function only. Building and running the library requires neither tool.
+When the host loses a transfer reply, a late cancellation must never reopen the old worker. The [Anneal and Lean guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) shows how to reproduce the proof for all 12 inputs to the pending-transfer decision and how a deliberately unsafe rollback fails it. The host still has to authenticate reports and establish exclusive ownership. The proof covers the decision function only. Building and running the library requires neither tool.
 
 ## Limits and recovery
 
 * Explicitly save read-ahead, partial sends and half-close state. A successful transport write cannot establish that an application operation committed. Never replay an ambiguous write.
-* A process change discards ordinary heap state. Read [what survives](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/memory.md) before choosing a cache strategy.
-* See [recovery and supported use](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/recovery.md), [package provenance](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/docs/provenance.md), [contributing](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/CONTRIBUTING.md), [private reporting](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/SECURITY.md), [changes](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/CHANGELOG.md) and the [license](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/LICENSE).
+* A process change discards ordinary heap state. Read [what survives](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/memory.md) before choosing a cache strategy.
+* See [recovery and supported use](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/recovery.md), [package provenance](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md), [contributing](https://github.com/eden-dev-inc/live-handoff/blob/main/CONTRIBUTING.md), [private reporting](https://github.com/eden-dev-inc/live-handoff/blob/main/SECURITY.md), [changes](https://github.com/eden-dev-inc/live-handoff/blob/main/CHANGELOG.md) and the [license](https://github.com/eden-dev-inc/live-handoff/blob/main/LICENSE).

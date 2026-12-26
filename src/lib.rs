@@ -28,6 +28,10 @@
 //! and all original resources. Reconcile missing replies with [`Committed::confirm`].
 //! Never replay an ambiguous application operation.
 //!
+//! For an endpoint terminating TLS, enable `tls` and enroll a client or
+//! server through `live_handoff::tls` before the handshake. Its authenticated
+//! worker transfer has a separate ownership protocol and supervisor contract.
+//!
 //! To move handlers before transferring ownership, opt into [`rollout`].
 //! It selects a build at each request boundary while the original host keeps
 //! the connections and stores. An ordinary [`Upgrade`] uses no rollout state.
@@ -50,6 +54,8 @@ mod observe;
 pub mod rollout;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
+#[cfg(feature = "tls")]
+pub mod tls;
 mod upgrade;
 mod wire;
 

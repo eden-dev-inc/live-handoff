@@ -9,7 +9,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: 1.93.0
       RUSTDOCFLAGS: -D warnings
@@ -29,6 +29,7 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo clippy --locked --all-targets --all-features -- -D warnings
           cargo test --locked
+          cargo test --locked --features tls
           cargo test --locked --features telemetry
           cargo test --locked --features logging
           cargo test --locked --features shardmap
@@ -39,7 +40,7 @@ jobs:
       - name: Exercise the packaged examples as external consumers
         run: bash scripts/verify-package.sh
       - name: Check registry packaging without publishing
-        run: cargo publish --locked --dry-run --registry crates-io
+        run: cargo publish --workspace --locked --dry-run --registry crates-io
       - name: Record the exact candidate
         run: |
           stage="$RUNNER_TEMP/review"

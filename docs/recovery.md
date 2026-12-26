@@ -6,7 +6,7 @@ The host selects a compatible, trusted successor on the same Linux machine. Both
 
 A starts B with a private, unnamed Unix sequenced-packet socket on stdin. Reserve stdin for this purpose in B. Keep stdin out of application logging and terminal input. Only pass descriptors the application exclusively owns. A process manager must allow the new child to survive A's exit. Avoid unit settings that terminate both generations together when A stops.
 
-Live Handoff supports IPv4 TCP on Linux x86-64. The host supplies startup, service management, socket registration, protocol safe points and reconciliation. Test the actual pair of builds. Prepare a cold restart plan before use. There is no arbitrary-process adoption, live TLS termination, database session transfer, listener reselection, HTTP parsing, application transaction recovery or heap migration.
+Live Handoff supports IPv4 TCP on Linux x86-64. The host supplies startup, service management, socket registration, protocol safe points and reconciliation. Test the actual pair of builds. Prepare a cold restart plan before use. Use the separate [TLS recovery rules](tls.md#commit-and-recovery) for an enrolled TLS endpoint. There is no arbitrary-process adoption, database session transfer, listener reselection, HTTP parsing, application transaction recovery or heap migration.
 
 ## TCP-only decision sequence
 
