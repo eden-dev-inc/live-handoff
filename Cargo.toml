@@ -13,6 +13,9 @@ include = [
     "Cargo.toml", "Cargo.lock", "LICENSE", "/README.md", "CHANGELOG.md",
     "CONTRIBUTING.md", "SECURITY.md", "docs/**", "src/**", "examples/**",
     "tests/**", "scripts/verify-package.sh", "scripts/verify-tls.py", "scripts/verify-telemetry.py",
+    "verification/anneal.py", "verification/tls/README.md", "verification/tls/verify.py",
+    "verification/tls/Spec.lean", "verification/tls/Proof.lean",
+    "verification/tls/request.json", "verification/tls/sources.json",
 ]
 
 [workspace]
@@ -36,7 +39,7 @@ name = "cache"
 required-features = ["shardmap"]
 
 [dependencies]
-rustls = { package = "live-handoff-rustls", path = "rustls", version = "=0.1.0", optional = true, default-features = false, features = ["native-handoff"] }
+rustls = { package = "live-handoff-rustls", path = "rustls", version = "=0.1.1", optional = true, default-features = false, features = ["native-handoff"] }
 eden_logger = { version = "=0.1.2", optional = true, default-features = false, features = ["sink"] }
 fast-telemetry = { version = "=0.11.0", optional = true, default-features = false, features = ["macros", "runtime"] }
 rustix = { version = "1.1.6", features = ["net"] }

@@ -15,6 +15,7 @@ use live_handoff::tls::{
     },
     server::{self, Server},
 };
+use std::cell::Cell;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -162,7 +163,9 @@ fn successor<T: Read + Write>(
     close: fn(&mut T),
 ) -> Result<()> {
     let mut active = match result {
-        Err(tls::Error::Unauthorized) if case == "refuse" => return Ok(host.write_all(b"N")?),
+        Err(tls::Error::Unauthorized) if matches!(case, "refuse" | "revoked") => {
+            return Ok(host.write_all(b"N")?);
+        }
         Err(tls::Error::Channel) if matches!(case, "rollback" | "over-limit") => {
             return Ok(host.write_all(b"N")?);
         }
@@ -203,7 +206,12 @@ fn main() -> Result<()> {
         partial_record: 0,
     };
     let peer = certificate(if role == "server" { "client" } else { "server" })?;
-    let authorize = |chain: &[CertificateDer<'static>]| chain.first() == Some(&peer);
+    // Simulate a policy change between staging and the final check.
+    let checks = Cell::new(0);
+    let authorize = |chain: &[CertificateDer<'static>]| {
+        checks.set(checks.get() + 1);
+        chain.first() == Some(&peer) && (case != "revoked" || checks.get() == 1)
+    };
     let connect = || UnixStream::connect("transfer.sock");
     let credentials = || client_config("control", "successor");
 
@@ -236,6 +244,9 @@ fn main() -> Result<()> {
                 grant.connection,
                 authorize,
             );
+            if case == "revoked" {
+                assert_eq!(checks.get(), 2);
+            }
             successor(&mut host, &case, new, Server::send_close_notify)
         }
     } else {
@@ -267,6 +278,9 @@ fn main() -> Result<()> {
                 grant,
                 authorize,
             );
+            if case == "revoked" {
+                assert_eq!(checks.get(), 2);
+            }
             successor(&mut host, &case, new, Client::send_close_notify)
         }
     }

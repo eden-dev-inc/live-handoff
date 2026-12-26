@@ -11,7 +11,8 @@ Before a pull request, start a topic branch from current `main`. Explain the obs
 Follow the [quickstart](README.md#try-it-locally) for prerequisites. CI uses Rust 1.93.0 with rustfmt and Clippy. Use only synthetic local traffic. The package verifier requires a clean Git checkout, so commit your edits locally before running it.
 
 ```sh
-python3 verification/confirmation/verify.py --check-source
+python3 -IB verification/confirmation/verify.py --check-source
+python3 -IB verification/tls/verify.py --check-source
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
@@ -30,7 +31,7 @@ cargo publish --workspace --locked --dry-run --registry crates-io
 
 Run `bash scripts/verify-package.sh --canary` from a clean checkout for just the two-build rollout demo. The full check also covers transport policies, cache retention and TLS. Run `bash scripts/verify-package.sh --tls` with the OpenSSL CLI for just the [TLS scenarios](docs/tls.md). Verify changes to the fork against its [source and update notes](rustls/README.md). For local comparisons, run `bash scripts/verify-package.sh --latency` and follow [the measurement guide](docs/latency.md). These commands leave the registry unchanged.
 
-The source pin check compares the confirmation decision and its Rust boundary with the reviewed inputs. It does not run Lean. If the inputs change, follow the [verification guide](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/verification/confirmation/README.md) in the Git checkout to review the statement and reproduce the proof before updating the evidence. The proof tools are separate from the library and its consumers.
+The source checks compare the reviewed inputs without running Lean. If the Rust or proof inputs change, review the statement, update the affected pins and reproduce the corresponding [rollout](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) or [TLS](verification/tls/README.md) proof. For TLS, run the negative example and repeat the proof from the paired archives before release. Keep generated receipts and build paths private. No proof tool is needed by library consumers.
 
 Explain changes to compatibility or recovery. Avoid new dependencies on the ordinary read and write path. The verification workflow runs on GitHub-hosted Linux with read-only repository access. Pull requests from forks run the checks without uploading a review archive.
 

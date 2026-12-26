@@ -18,6 +18,7 @@ use crate::common_state::HandshakeKind;
 use crate::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
 use crate::{CommonState, ProtocolVersion, ServerConnection, SupportedCipherSuite};
 
+mod activation;
 pub(crate) mod buffers;
 mod channel;
 pub use buffers::BufferSizes;

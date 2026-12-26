@@ -143,9 +143,11 @@ bash scripts/verify-package.sh
 | Cache feature | ShardMap 0.12.1, retained Format 5, matching limits and available virtual address range. The example uses one exact engine across two application builds. | Refuse a different profile before commit. Qualify any engine pair separately. |
 | Application state | Explicit TCP progress, kernel state and optional encoded cache entries | Rebuild heap objects, tasks and protocol state separately |
 
-## What the ownership proof covers
+## What the ownership proofs cover
 
-When the host loses a transfer reply, a late cancellation must never reopen the old worker. The [Anneal and Lean guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) shows how to reproduce the proof for all 12 inputs to the pending-transfer decision and how a deliberately unsafe rollback fails it. The host still has to authenticate reports and establish exclusive ownership. The proof covers the decision function only. Building and running the library requires neither tool.
+When the host loses a transfer reply, a late cancellation must never reopen the old worker. The [Anneal and Lean guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) shows how to reproduce the proof for all 12 inputs to the pending-transfer decision and how a deliberately unsafe rollback fails it. The host still has to authenticate reports and establish exclusive ownership. This check covers the rollout decision function only.
+
+The [TLS ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/tls/README.md) covers a separate decision shared by the client and server. A replacement needs an explicit commit, evidence of source exit and a fresh authorization check before installing connection state. The model explains why a failed commit attempt cannot authorize the old worker to resume. The 0.5.0 package includes the TLS proof sources. Building or running the service requires neither Anneal nor Lean.
 
 ## Limits and recovery
 

@@ -131,14 +131,30 @@ def exercise(old, new, role, case):
                 left.sendall(b"X")
                 if a.wait(timeout=10) != 0:
                     raise RuntimeError("Source failed after commit")
-                expect(right, b"A")
-            stream.sendall(b"DEFGHI" if buffered else b"BCDEFGHI")
-            expect(stream, b"CDEFGHIJ" if rollback else b"DEFGHIJK")
-            # Both sides must exchange close_notify. Reject truncation and
-            # leftover application bytes, even if all nine replies arrived.
-            stream.unwrap().close()
+                if case == "revoked":
+                    # Commit is irreversible. The final policy check denied B.
+                    # Losing this connection must not produce a second owner.
+                    expect(right, b"N")
+                    try:
+                        if stream.recv(1):
+                            raise RuntimeError("Unexpected reply after revocation")
+                    except ssl.SSLEOFError:
+                        pass  # No active endpoint remains to send close_notify.
+                else:
+                    expect(right, b"A")
+            if case != "revoked":
+                finish(stream, buffered, rollback)
     Path("transfer.sock").unlink()
-    print(f"tls role={role} case={case} replies=9 owner={'source' if rollback else 'successor'}")
+    owner = "closed" if case == "revoked" else "source" if rollback else "successor"
+    print(f"tls role={role} case={case} replies={1 if case == 'revoked' else 9} owner={owner}")
+
+
+def finish(stream, buffered, rollback):
+    stream.sendall(b"DEFGHI" if buffered else b"BCDEFGHI")
+    expect(stream, b"CDEFGHIJ" if rollback else b"DEFGHIJK")
+    # Both sides must exchange close_notify. Reject truncation and
+    # leftover application bytes, even if all nine replies arrived.
+    stream.unwrap().close()
 
 
 def main(old, new):
@@ -148,7 +164,7 @@ def main(old, new):
     with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         identities()
         for role in ("server", "client"):
-            for case in ("idle", "buffered", "over-limit", "update", "rollback", "refuse"):
+            for case in ("idle", "buffered", "over-limit", "update", "rollback", "refuse", "revoked"):
                 exercise(old, new, role, case)
 
 

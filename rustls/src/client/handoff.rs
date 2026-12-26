@@ -459,14 +459,16 @@ impl Client {
             cookie: grant.connection.socket_cookie,
         };
         client.checked_auth()?;
-        channel.await_commit()?;
-        grant.check(&client.stream.sock, client.profile.policy)?;
-        client.profile.authorize(
-            client.connection(),
-            client.checked_auth()?,
-            &grant,
-            &authorize,
-        )?;
+        channel.await_activation(|| {
+            grant.check(&client.stream.sock, client.profile.policy)?;
+            client.profile.authorize(
+                client.connection(),
+                client.checked_auth()?,
+                &grant,
+                &authorize,
+            )?;
+            Ok(())
+        })?;
         pending.activate(&mut client.stream.conn, &grant.connection)?;
         Ok(client)
     }
