@@ -110,7 +110,7 @@ def exercise(old, new, role, case):
                             a.pid, digest(old), digest("source.der"),
                             b.pid, digest(new), digest("successor.der"), digest("server.der"))
         left.sendall(grant)
-        with ctx.wrap_socket(peer, server_side=not inbound,
+        with ctx.wrap_socket(peer, server_side=not inbound, suppress_ragged_eofs=False,
                              server_hostname="localhost" if inbound else None) as stream:
             if stream.selected_alpn_protocol() != "echo/1" or stream.version() != "TLSv1.3":
                 raise RuntimeError("Unexpected application protocol")
@@ -134,6 +134,9 @@ def exercise(old, new, role, case):
                 expect(right, b"A")
             stream.sendall(b"DEFGHI" if buffered else b"BCDEFGHI")
             expect(stream, b"CDEFGHIJ" if rollback else b"DEFGHIJK")
+            # Both sides must exchange close_notify. Reject truncation and
+            # leftover application bytes, even if all nine replies arrived.
+            stream.unwrap().close()
     Path("transfer.sock").unlink()
     print(f"tls role={role} case={case} replies=9 owner={'source' if rollback else 'successor'}")
 

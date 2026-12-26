@@ -103,10 +103,23 @@ fn serve(stream: &mut (impl Read + Write), count: u8) -> Result<()> {
     Ok(())
 }
 
+// Read the peer's authenticated close after the final reply. This also lets
+// it finish any outstanding KeyUpdate response before we drop the socket.
+fn finish<T: Read + Write>(mut owner: T, close: fn(&mut T)) -> Result<()> {
+    serve(&mut owner, 8)?;
+    if owner.read(&mut [0])? != 0 {
+        return Err("unexpected extra request".into());
+    }
+    close(&mut owner);
+    owner.flush()?;
+    Ok(())
+}
+
 fn source<T: Read + Write>(
     host: &mut UnixStream,
     case: &str,
     mut owner: T,
+    close: fn(&mut T),
     buffered: fn(&T) -> BufferSizes,
     update: fn(&mut T) -> std::result::Result<(), tls::Error>,
     prepare: impl FnOnce(T, UnixStream, ServerConfig) -> std::result::Result<Prepared<T>, Refused<T>>,
@@ -122,7 +135,7 @@ fn source<T: Read + Write>(
     }
     host.write_all(b"P")?;
     let (direct, _) = listener.accept()?;
-    let mut original = match prepare(owner, direct, server_config("control", "source")?) {
+    let original = match prepare(owner, direct, server_config("control", "source")?) {
         Err(refusal) if case == "over-limit" && refusal.reason == tls::Error::Busy => {
             refusal.resume()
         }
@@ -139,13 +152,14 @@ fn source<T: Read + Write>(
         }
     };
     host.write_all(b"R")?;
-    serve(&mut original, 8)
+    finish(original, close)
 }
 
 fn successor<T: Read + Write>(
     host: &mut UnixStream,
     case: &str,
     result: std::result::Result<T, tls::Error>,
+    close: fn(&mut T),
 ) -> Result<()> {
     let mut active = match result {
         Err(tls::Error::Unauthorized) if case == "refuse" => return Ok(host.write_all(b"N")?),
@@ -157,7 +171,7 @@ fn successor<T: Read + Write>(
     };
     active.flush()?;
     host.write_all(b"A")?;
-    serve(&mut active, 8)
+    finish(active, close)
 }
 
 fn reason(error: tls::Error) -> io::Error {
@@ -207,6 +221,7 @@ fn main() -> Result<()> {
                 &mut host,
                 &case,
                 old,
+                Server::send_close_notify,
                 Server::buffered,
                 Server::refresh_traffic_keys,
                 |s, direct, config| s.prepare(direct, config, grant.connection),
@@ -221,7 +236,7 @@ fn main() -> Result<()> {
                 grant.connection,
                 authorize,
             );
-            successor(&mut host, &case, new)
+            successor(&mut host, &case, new, Server::send_close_notify)
         }
     } else {
         let profile = client::Profile::new(client_config("app", "client")?, name, policy)
@@ -237,6 +252,7 @@ fn main() -> Result<()> {
                 &mut host,
                 &case,
                 old,
+                Client::send_close_notify,
                 Client::buffered,
                 Client::refresh_traffic_keys,
                 |s, direct, config| s.prepare(direct, config, grant),
@@ -251,7 +267,7 @@ fn main() -> Result<()> {
                 grant,
                 authorize,
             );
-            successor(&mut host, &case, new)
+            successor(&mut host, &case, new, Client::send_close_notify)
         }
     }
 }

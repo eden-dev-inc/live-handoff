@@ -19,11 +19,11 @@ cmp "$upstream/build.rs" rustls/build.rs
 diff -ru --exclude=testdata "$upstream/src" rustls/src
 ```
 
-For 0.1.0, the source comparison adds 11 Rust files and modifies 11. One change in `crypto/mod.rs` uses the existing `tls13()` accessor so TLS 1.3-only builds compile without an irrefutable pattern warning. The combined digest below covers the sorted list of all 118 Rust files followed by the build script.
+For 0.1.0, the source comparison adds 11 Rust files and modifies 18. The Rust 1.93 build uses `tls13()` for the TLS 1.3-only suite check and current standard library helpers for iteration, arithmetic, option checks and errors. The combined digest below covers the sorted list of all 118 Rust files followed by the build script.
 
 ```sh
 (cd rustls && { find src -name '*.rs' -print | LC_ALL=C sort | xargs sha256sum; sha256sum build.rs; } | sha256sum)
-# 64d25c809ea99e808793e6901ae9710ac82ea3d38220b1e0b209b0ac2e8112cc
+# d8c0543048f1c29d1c242d013f51463c18eb333de3b09fc02553d9659cdc8bce
 ```
 
 Review upstream fixes and the difference above before refreshing the library. Check the dependency versions, features and license files against the new upstream revision. Run upstream tests with its fixtures and repeat the [two-build checks](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#try-both-roles) in the parent workspace. Review both transfer directions for every supported build pair. A matching package version alone cannot establish compatibility. Update this record, both manifests, the lockfile and changelogs with each refresh.

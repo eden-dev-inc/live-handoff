@@ -28,7 +28,7 @@ On Linux x86-64 use Rust 1.93 or newer, a C toolchain, CMake, Bash, Python 3.12 
 bash scripts/verify-package.sh --tls
 ```
 
-The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once and checks the build that answers each of nine one-byte requests. There are six scenarios for each role.
+The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once and checks the build that answers each of nine one-byte requests. Both ends must complete an orderly TLS shutdown. There are six scenarios for each role.
 
 | Case | Expected result |
 | --- | --- |
