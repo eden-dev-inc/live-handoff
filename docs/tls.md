@@ -28,12 +28,13 @@ On Linux x86-64 use Rust 1.93 or newer, a C toolchain, CMake, Bash, Python 3.12 
 bash scripts/verify-package.sh --tls
 ```
 
-The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once and checks the build that answers each of nine one-byte requests. There are five scenarios for each role.
+The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once and checks the build that answers each of nine one-byte requests. There are six scenarios for each role.
 
 | Case | Expected result |
 | --- | --- |
 | `idle` | A answers the first request. B cannot activate during a deliberate hold after commit. B answers the next eight after A exits. |
 | `buffered` | A reads one of three requests in a single TLS record. B answers the two unread requests in order and the next six. |
+| `over-limit` | Two unread bytes exceed a one-byte cap. A gets `Busy`, resumes and answers the unread requests exactly once. |
 | `update` | A queues a TLS 1.3 KeyUpdate. B flushes the retained output and continues the conversation. |
 | `rollback` | A cancels after B has prepared. B never gains the socket and A answers all nine requests. |
 | `refuse` | B requires a different policy. Preparation fails and A keeps the original connection. |

@@ -117,12 +117,15 @@ fn source<T: Read + Write>(
         update(&mut owner).map_err(reason)?;
         assert!(buffered(&owner).pending_tls > 0);
     }
-    if case == "buffered" {
+    if matches!(case, "buffered" | "over-limit") {
         assert_eq!(buffered(&owner).unread_plaintext, 2);
     }
     host.write_all(b"P")?;
     let (direct, _) = listener.accept()?;
     let mut original = match prepare(owner, direct, server_config("control", "source")?) {
+        Err(refusal) if case == "over-limit" && refusal.reason == tls::Error::Busy => {
+            refusal.resume()
+        }
         Err(refusal) if case == "refuse" => refusal.resume(),
         Err(refusal) => return Err(reason(refusal.reason).into()),
         Ok(ready) if case == "rollback" => ready.rollback(),
@@ -146,7 +149,9 @@ fn successor<T: Read + Write>(
 ) -> Result<()> {
     let mut active = match result {
         Err(tls::Error::Unauthorized) if case == "refuse" => return Ok(host.write_all(b"N")?),
-        Err(tls::Error::Channel) if case == "rollback" => return Ok(host.write_all(b"N")?),
+        Err(tls::Error::Channel) if matches!(case, "rollback" | "over-limit") => {
+            return Ok(host.write_all(b"N")?);
+        }
         Err(error) => return Err(reason(error).into()),
         Ok(owner) => owner,
     };
@@ -179,7 +184,7 @@ fn main() -> Result<()> {
         policy[0] ^= 1; // The replacement requires a different service policy.
     }
     let limits = BufferSizes {
-        unread_plaintext: 16,
+        unread_plaintext: if case == "over-limit" { 1 } else { 2 },
         pending_tls: 256,
         partial_record: 0,
     };
@@ -191,7 +196,7 @@ fn main() -> Result<()> {
     if role == "server" {
         let profile = server::Profile::new(server_config("app", "server")?, name, policy)
             .and_then(|p| match case.as_str() {
-                "buffered" => p.with_buffer_limits(limits),
+                "buffered" | "over-limit" => p.with_buffer_limits(limits),
                 "update" => p.with_key_update_handoff(limits),
                 _ => Ok(p),
             })
@@ -221,7 +226,7 @@ fn main() -> Result<()> {
     } else {
         let profile = client::Profile::new(client_config("app", "client")?, name, policy)
             .and_then(|p| match case.as_str() {
-                "buffered" => p.with_buffer_limits(limits),
+                "buffered" | "over-limit" => p.with_buffer_limits(limits),
                 "update" => p.with_key_update_handoff(limits),
                 _ => Ok(p),
             })

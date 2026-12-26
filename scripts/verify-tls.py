@@ -95,7 +95,8 @@ def exercise(old, new, role, case):
     app.setblocking(True)
     peer.settimeout(20)
     ctx = peer_context(inbound)
-    rollback = case in {"refuse", "rollback"}
+    rollback = case in {"refuse", "rollback", "over-limit"}
+    buffered = case in {"buffered", "over-limit"}
     cookie = int.from_bytes(app.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_COOKIE", 57), 8),
                             sys.byteorder)
     with app, peer, worker(old, role, "source", case, app) as (a, left), \
@@ -116,7 +117,7 @@ def exercise(old, new, role, case):
             expected = Path("server.der" if inbound else "client.der").read_bytes()
             if stream.getpeercert(binary_form=True) != expected:
                 raise RuntimeError("Unexpected application identity")
-            stream.sendall(b"ABC" if case == "buffered" else b"A")
+            stream.sendall(b"ABC" if buffered else b"A")
             expect(stream, b"B")  # Build 1 answered A.
             expect(left, b"P")
             right.sendall(grant)
@@ -131,7 +132,7 @@ def exercise(old, new, role, case):
                 if a.wait(timeout=10) != 0:
                     raise RuntimeError("Source failed after commit")
                 expect(right, b"A")
-            stream.sendall(b"DEFGHI" if case == "buffered" else b"BCDEFGHI")
+            stream.sendall(b"DEFGHI" if buffered else b"BCDEFGHI")
             expect(stream, b"CDEFGHIJ" if rollback else b"DEFGHIJK")
     Path("transfer.sock").unlink()
     print(f"tls role={role} case={case} replies=9 owner={'source' if rollback else 'successor'}")
@@ -144,7 +145,7 @@ def main(old, new):
     with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         identities()
         for role in ("server", "client"):
-            for case in ("idle", "buffered", "update", "rollback", "refuse"):
+            for case in ("idle", "buffered", "over-limit", "update", "rollback", "refuse"):
                 exercise(old, new, role, case)
 
 
