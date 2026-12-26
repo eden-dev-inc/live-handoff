@@ -24,7 +24,12 @@ pub struct Host {
 
 impl Host {
     /// Each application build independently opts into the telemetry feature.
-    pub fn new(_role: &'static str) -> Self {
+    pub fn new(role: &'static str) -> Self {
+        Self::with_capacity(role, 256)
+    }
+
+    /// Select a small queue to exercise logger pressure without changing ownership.
+    pub fn with_capacity(_role: &'static str, _capacity: usize) -> Self {
         #[cfg(feature = "telemetry")]
         let runtime = Runtime::new(Default::default());
         #[cfg(feature = "telemetry")]
@@ -36,7 +41,7 @@ impl Host {
                 format: eden_logger::LogFormat::Json,
                 ..Default::default()
             });
-            metrics.with_logging(256)
+            metrics.with_logging(_capacity)
         };
         Self {
             #[cfg(feature = "telemetry")]

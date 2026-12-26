@@ -2,7 +2,7 @@
 
 The original library, documentation, scripts and examples are available under [Apache-2.0](../LICENSE). The package has its own version in `Cargo.toml`. The application supplies its own binaries, admission checks, policy, installation and supervision. The repository includes [a rustls fork](../rustls/README.md) in its own workspace package. The main package includes the [TLS ownership proof](../verification/tls/README.md) and its checker. The fork supplies the matching Rust source. The test supervisor creates fresh credentials for each run.
 
-The `tls` feature uses the exact `live-handoff-rustls 0.1.1` package with `native-handoff` and no defaults. The fork preserves the rustls choice of Apache-2.0, ISC or MIT. Only the workspace checkout uses `path = "rustls"`. Cargo resolves the versioned package when installing from a registry. Verify both archives together before releasing the fork first and Live Handoff second.
+The `tls` feature uses the exact `live-handoff-rustls 0.1.2` package with `native-handoff` and no defaults. The fork preserves the rustls choice of Apache-2.0, ISC or MIT. Only the workspace checkout uses `path = "rustls"`. Cargo resolves the versioned package when installing from a registry. Verify both archives together before releasing the fork first and Live Handoff second.
 
 ## Dependencies
 
@@ -47,14 +47,14 @@ cargo tree --locked --depth 1
 
 A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.5.0` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
 
-For [verified candidate archives](#reproduce-a-candidate), extract both packages next to your application as `../live-handoff-0.5.0` and `../live-handoff-rustls-0.1.1`. Until the fork is on crates.io, a consuming workspace needs the following override for the extracted packages. Use the source checkout above for a one-line installation.
+For [verified candidate archives](#reproduce-a-candidate), extract both packages next to your application as `../live-handoff-0.5.0` and `../live-handoff-rustls-0.1.2`. Until the fork is on crates.io, a consuming workspace needs the following override for the extracted packages. Use the source checkout above for a one-line installation.
 
 ```toml
 [dependencies]
 live-handoff = { version = "=0.5.0", path = "../live-handoff-0.5.0", features = ["tls"] }
 
 [patch.crates-io]
-live-handoff-rustls = { path = "../live-handoff-rustls-0.1.1" }
+live-handoff-rustls = { path = "../live-handoff-rustls-0.1.2" }
 ```
 
 ## Reproduce a candidate
@@ -63,6 +63,8 @@ live-handoff-rustls = { path = "../live-handoff-rustls-0.1.1" }
 2. Run the [contributor checks](../CONTRIBUTING.md) with the default TCP configuration and with all features. `bash scripts/verify-package.sh --canary` builds two applications for a quick walkthrough. Run the full verifier for release evidence.
 3. Inspect the printed archive digest, byte count and revision. Confirm that the two builds have distinct executable hashes and that the demo checks the handler, build and result for every reply. Record [the client and control measurements](latency.md) separately. `bash scripts/verify-package.sh --latency` repeats both examples from two independent builds.
 4. Run `cargo publish --workspace --locked --dry-run --registry crates-io`. Keep the verified package and its digest together with the exact revision. A dry run leaves the registry unchanged. Compare any rebuilt package byte for byte.
+
+For TLS, capture the [continuous traffic runs](tls-measurements.md) separately from the ownership checks. Record the two worker digests, connection count and worker grouping.
 
 Before publishing the 0.5.0 pair, [verify the unpacked TLS decision](../verification/tls/README.md) from the exact archives you intend to use. CI checks the package contents and the pinned inputs. Full kernel replay is a separate release check.
 

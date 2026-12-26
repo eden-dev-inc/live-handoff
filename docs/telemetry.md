@@ -67,6 +67,35 @@ For a structured collector, pass a `MetricVisitor` to `runtime.visit_metrics_for
 
 Create a fresh runtime in B. Counters reset on process exit. Preserve the host's instance and build identity in the collector so that a final A scrape and an initial B scrape stay distinguishable. The fixed scope is `live_handoff`. Every handle clone aggregates into the same series, across deployments. There are no client, group or operation IDs, error strings, socket addresses, credential values, percentages or request contents in those labels.
 
+## TLS worker steps
+
+In the [source candidate](tls.md#install-from-the-checkout), enable `tls` and `telemetry` together, or `tls` and `logging` for both metrics and structured records. Attach the handle to the local profile in **each** worker, before creating the original endpoint or calling `receive`. The example below accepts an existing server profile. Use the same builder on a client profile.
+
+```rust
+#[cfg(feature = "tls")]
+fn observe(
+    profile: live_handoff::tls::server::Profile,
+    metrics: &live_handoff::telemetry::Telemetry,
+) -> live_handoff::tls::server::Profile {
+    profile.with_observer(std::sync::Arc::new(metrics.clone()))
+}
+```
+
+The control duration histogram and error counter reuse the existing `step` label. Prefix the step below with `tls_server_` on an inbound profile and `tls_client_` on an outbound profile. Each attempted step contributes one duration in nanoseconds, even on failure. Skipped steps contribute no observation. Normal TLS reads and writes do not call this observer.
+
+| Worker | Step | Interval |
+| --- | --- | --- |
+| Source | `prepare` | Check eligibility, offer the endpoint and wait for readiness. A refusal leaves the original recoverable. |
+| Source | `rollback` | Close the prepared channel and recover the original endpoint. |
+| Source | `commit` | Release the original and attempt the commit signal. An error is irreversible. |
+| Successor | `stage` | Check the initial grant, stage the endpoint and verify initial authorization. |
+| Successor | `await_commit` | Report readiness and wait for commit. A pre-commit rollback closes this channel. |
+| Successor | `wait_for_exit` | Wait for the original process to exit. |
+| Successor | `reauthorize` | Recheck the socket, grant and current authorization. |
+| Successor | `activate` | Install pending state. The application still has to resume I/O. |
+
+For example, a failed `tls_client_reauthorize` increments `live_handoff_control_errors_total{step="tls_client_reauthorize"}` without recording an activation. Never reopen a committed source based on a metric. An exit wait can overlap another socket's preparation. Use [client measurements](tls-measurements.md) to determine the pause.
+
 ## Read a canary and rollback
 
 Each family below starts with `live_handoff_`. Counters are cumulative. Use interval changes during the rollout. A read can overlap a completion, so compare exact totals after work settles. Admission and recovery always use controller state and the service's ownership protocol.

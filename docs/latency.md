@@ -1,5 +1,7 @@
 # What clients wait for
 
+For ongoing requests across TLS worker replacement in the 0.5.0 candidate, see [the shared-worker experiment](tls-measurements.md).
+
 For a 0.4.0 run with exported handler, gate and control durations alongside client observations, see [the telemetry example](telemetry.md#a-measured-example). The 0.3.1 samples below retain their original configuration.
 
 **A routing change, a request round trip and a process replacement have different clocks.** In the two-client example, the median rollback call took **0.120 µs** and the first subsequent A reply took **20.300 µs**. A separate one-socket process replacement took **1.148 ms** from launch through confirmation. None of these numbers guarantees a bound on an application's longest pause.

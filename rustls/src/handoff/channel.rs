@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 
 use super::activation::{Check, Decision, decide};
 use super::{Error, Grant, Role, TransferBuffer, Worker, established, state};
+use super::{Measurements, Phase};
 use crate::client::Resumption;
 use crate::common_state::Side;
 use crate::server::handoff::restrict;
@@ -318,17 +319,22 @@ impl Channel<ClientConnection> {
     /// check in that order. Preserve the error from the first failed check.
     pub(crate) fn await_activation(
         &mut self,
+        measurements: &Measurements,
         reauthorize: impl Fn() -> Result<(), Error>,
     ) -> Result<(), Error> {
-        require_live(&self.peer)?;
-        self.tls.write_all(READY)?;
-        self.tls.flush()?;
         let mut check = Check::Commit;
         loop {
             let result = match check {
-                Check::Commit => self.read_commit(),
-                Check::SourceExit => self.wait_for_exit(),
-                Check::Authorization => reauthorize(),
+                Check::Commit => measurements.measure(Phase::AwaitCommit, || {
+                    require_live(&self.peer)?;
+                    self.tls.write_all(READY)?;
+                    self.tls.flush()?;
+                    self.read_commit()
+                }),
+                Check::SourceExit => {
+                    measurements.measure(Phase::WaitForExit, || self.wait_for_exit())
+                }
+                Check::Authorization => measurements.measure(Phase::Reauthorize, &reauthorize),
             };
             check = match decide(check, result.is_ok()) {
                 Decision::Refuse => return Err(result.err().unwrap_or(Error::Invalid)),

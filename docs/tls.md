@@ -42,6 +42,8 @@ The [supervisor](../scripts/verify-tls.py) creates temporary test identities and
 
 The deliberate hold tests ownership. Do not use this example as a downtime benchmark. Its local test authority and fixed workload are only for demonstration. The [existing measurements](latency.md) identify the separate workloads they cover.
 
+Run [the continuous traffic comparison](tls-measurements.md) to measure pauses separately. The packaged checks repeat the seven scenarios per role with [metrics](telemetry.md#tls-worker-steps), [logging](logging.md) and a saturated log queue. Each run checks the same socket, reply order and owner. The logging check reconciles each measured duration and result with the corresponding record.
+
 ## Enroll before the handshake
 
 Both peers must use a full TLS 1.3 handshake with X.509 client authentication. Configure one expected DNS name, one ALPN, and the AWS-LC TLS_AES_128_GCM_SHA256 suite. Use the explicit provider in this example so other TLS users in the process keep their own defaults.

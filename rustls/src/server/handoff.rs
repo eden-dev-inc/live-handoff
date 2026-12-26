@@ -21,6 +21,7 @@ use crate::common_state::Protocol;
 use crate::handoff::buffers::{self, BufferPolicy};
 pub use crate::handoff::{BufferSizes, Error, Grant, Worker};
 use crate::handoff::{Channel, Role, cookie, digest, established, supported};
+use crate::handoff::{Endpoint, Measurements, Observer, Phase};
 use crate::sync::Arc;
 use crate::{ClientConfig, NoKeyLog, ProtocolVersion, StreamOwned};
 
@@ -48,6 +49,7 @@ pub struct Profile {
     name: DnsName<'static>,
     policy: [u8; 32],
     buffers: BufferPolicy,
+    measurements: Measurements,
 }
 
 impl Profile {
@@ -73,7 +75,19 @@ impl Profile {
             name,
             policy,
             buffers: BufferPolicy::default(),
+            measurements: Measurements {
+                endpoint: Endpoint::Server,
+                observer: None,
+            },
         })
+    }
+
+    /// Attach a process-local observer before enrollment or reception.
+    /// The default profile skips control timing. This never instruments
+    /// individual TLS reads or writes.
+    pub fn with_observer(mut self, observer: Arc<dyn Observer>) -> Self {
+        self.measurements.observer = Some(observer);
+        self
     }
 
     /// Opt into bounded TLS queues. Both workers must set identical limits.
@@ -215,8 +229,11 @@ impl Server {
         authentication: ServerConfig,
         grant: Grant,
     ) -> Result<Prepared, Refused> {
-        let result = self.offer(control, authentication, &grant);
-        Prepared::new(self, result)
+        let measurements = self.profile.measurements.clone();
+        let result = measurements.measure(Phase::Prepare, || {
+            self.offer(control, authentication, &grant)
+        });
+        Prepared::new(self, result, measurements)
     }
 
     fn offer(
@@ -250,19 +267,25 @@ impl Server {
         grant: Grant,
         authorize: impl Fn(&[CertificateDer<'static>]) -> bool,
     ) -> Result<Self, Error> {
-        let mut server = Self::new(profile, socket)?;
-        server.check_socket(&grant)?;
-        let mut channel =
-            Channel::successor(control, authentication, source_name, &grant, Role::Server)?;
-        let pending = channel.stage(server.profile.buffers, |key, frame| {
-            state::restore(&mut server, &grant, key, frame)
+        let measurements = profile.measurements.clone();
+        let (mut server, mut channel, pending) = measurements.measure(Phase::Stage, || {
+            let mut server = Self::new(profile, socket)?;
+            server.check_socket(&grant)?;
+            let mut channel =
+                Channel::successor(control, authentication, source_name, &grant, Role::Server)?;
+            let pending = channel.stage(server.profile.buffers, |key, frame| {
+                state::restore(&mut server, &grant, key, frame)
+            })?;
+            server.authorize(&grant, &authorize)?;
+            Ok((server, channel, pending))
         })?;
-        server.authorize(&grant, &authorize)?;
-        channel.await_activation(|| {
+        channel.await_activation(&measurements, || {
             server.check_socket(&grant)?;
             server.authorize(&grant, &authorize)
         })?;
-        pending.activate(&mut server.stream.conn, &grant)?;
+        measurements.measure(Phase::Activate, || {
+            pending.activate(&mut server.stream.conn, &grant)
+        })?;
         Ok(server)
     }
 

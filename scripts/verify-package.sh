@@ -2,14 +2,20 @@
 # Verify both packages with isolated single-dependency applications.
 set -euo pipefail
 umask 077
-case "$#:${1:-}" in
-    0:) scope=full ;;
-    1:--canary) scope=canary ;;
-    1:--tls) scope=tls ;;
-    1:--latency) scope=latency ;;
-    1:--telemetry) scope=telemetry ;;
-    *) echo "usage: $0 [--canary|--tls|--latency|--telemetry]" >&2; exit 2 ;;
-esac
+# The benchmark accepts workload flags after its selector.
+if [[ "${1:-}" == --tls-latency ]]; then
+    scope=tls_latency
+    shift
+else
+    case "$#:${1:-}" in
+        0:) scope=full ;;
+        1:--canary) scope=canary ;;
+        1:--tls) scope=tls ;;
+        1:--latency) scope=latency ;;
+        1:--telemetry) scope=telemetry ;;
+        *) echo "usage: $0 [--canary|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
+    esac
+fi
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -41,6 +47,9 @@ if [[ "$scope" == full || "$scope" == telemetry ]]; then
     done
 fi
 if [[ "$scope" == full || "$scope" == tls ]]; then
+    cargo build --lib --locked --features tls,telemetry
+    rustdoc --edition 2024 --test docs/telemetry.md --cfg 'feature="tls"' \
+        --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
     cargo build --lib --locked --features tls
     rustdoc --edition 2024 --test docs/tls.md \
         --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
@@ -93,6 +102,8 @@ expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
+    "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
+    "docs/tls-measurements.md",
     "src/tls.rs", "docs/tls.md", "examples/tls.rs", "scripts/verify-tls.py",
     "src/lib.rs", "src/gate.rs", "src/upgrade.rs", "src/wire.rs", "src/flow.rs",
     "examples/server.rs", "examples/proxy.rs", "examples/common/mod.rs",
@@ -232,7 +243,8 @@ for package in data["packages"]:
                 raise SystemExit("Unexpected TLS provider or features")
     if package["name"] == "shardmap":
         cache.append((package["version"], set(nodes[package["id"]]["features"])))
-if sys.argv[3] == "tls":
+features = set(sys.argv[3].split(","))
+if "tls" in features:
     expected.add(app.parent / sys.argv[4])
     if sorted(tls) != ["aws-lc-rs", "live-handoff-rustls"]:
         raise SystemExit(f"Expected only the packaged TLS fork and provider, got {tls}")
@@ -243,12 +255,12 @@ if local != expected:
 root = nodes[data["resolve"]["root"]]
 if [d["name"] for d in root["deps"]] != ["live_handoff"]:
     raise SystemExit("Expected live-handoff as the only direct dependency")
-if sys.argv[3] == "logging":
+if "logging" in features:
     if sorted(logger) != [("eden_logger", "0.1.2", {"sink"}), ("eden_logger_macros", "0.1.0", set())]:
         raise SystemExit(f"Unexpected Eden Logger dependency graph {logger}")
 elif logger:
     raise SystemExit("Logging pulled in without opt-in")
-if sys.argv[3] in {"telemetry", "logging"}:
+if features & {"telemetry", "logging"}:
     if sorted(telemetry) != [("fast-telemetry", "0.11.0", {"macros", "runtime"}), ("fast-telemetry-macros", "0.11.0", set())]:
         raise SystemExit(f"Unexpected telemetry dependency graph {telemetry}")
 elif telemetry:
@@ -294,11 +306,36 @@ EOF
         cargo generate-lockfile --offline
         verify_consumer tcp
         if [[ "$scope" == full || "$scope" == tls ]]; then
-            verify_consumer tcp tls
-            cargo build --locked --offline --example tls --release --features tls --target-dir "$stage/tls"
-            cp "$stage/tls/release/examples/tls" worker
+            for profile in plain telemetry logging; do
+                features=tls
+                if [[ "$profile" != plain ]]; then features+=",$profile"; fi
+                verify_consumer tcp "$features"
+                cargo build --locked --offline --example tls --release --features "$features" --target-dir "$stage/tls"
+                cp "$stage/tls/release/examples/tls" "worker-$profile"
+            done
         fi
-        if [[ "$scope" == tls ]]; then exit 0; fi
+        if [[ "$scope" == full || "$scope" == tls_latency ]]; then
+            # Only the load generator needs rustix to receive a batch of
+            # descriptors. Keep the single-dependency applications unchanged.
+            mkdir ../"load-$side"
+            cp -R examples ../"load-$side/"
+            cp Cargo.toml ../"load-$side/"
+            (
+                cd ../"load-$side"
+                cat >>Cargo.toml <<'EOF'
+[dev-dependencies]
+rustix = { version = "1.1.6", features = ["net"] }
+[[example]]
+name = "tls-load"
+path = "examples/common/tls_load.rs"
+required-features = ["tls", "telemetry"]
+EOF
+                cargo generate-lockfile --offline
+                cargo build --locked --offline --example tls-load --release --features tls,telemetry --target-dir "$stage/tls"
+                cp "$stage/tls/release/examples/tls-load" worker
+            )
+        fi
+        if [[ "$scope" == tls || "$scope" == tls_latency ]]; then exit 0; fi
         if [[ "$scope" == canary ]]; then
             cargo build --locked --offline --example rollout --release --target-dir target
         elif [[ "$scope" == latency ]]; then
@@ -310,8 +347,21 @@ EOF
     )
 done
 if [[ "$scope" == full || "$scope" == tls ]]; then
-    sha256sum a/worker b/worker
-    timeout 180s python3 -I "$name/scripts/verify-tls.py" a/worker b/worker
+    for profile in plain telemetry logging pressure; do
+        binary=$profile
+        if [[ "$binary" == pressure ]]; then binary=logging; fi
+        sha256sum "a/worker-$binary" "b/worker-$binary"
+        timeout 180s python3 -I "$name/scripts/verify-tls.py" "a/worker-$binary" "b/worker-$binary" "$profile"
+    done
+fi
+if [[ "$scope" == tls_latency ]]; then
+    python3 -I "$name/scripts/measure-tls.py" load-a/worker load-b/worker "$@"
+    exit 0
+fi
+if [[ "$scope" == full ]]; then
+    # Check overlap and ownership on both sides without imposing a CI timing target.
+    timeout 180s python3 -I "$name/scripts/measure-tls.py" load-a/worker load-b/worker \
+        --connections 1 8 --group-size 4 --trials 1
 fi
 if [[ "$scope" == tls ]]; then exit 0; fi
 a=$stage/a/target/release/examples

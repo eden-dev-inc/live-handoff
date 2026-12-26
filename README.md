@@ -10,6 +10,8 @@ Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rol
 
 **TLS termination** is available in the `0.5.0` source candidate. Use [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) to move an enrolled TLS 1.3 server or client connection between workers. This requires mutual authentication, compatible builds and a trusted supervisor. The published 0.4.4 crate supports plain TCP and opaque relays.
 
+See [TLS worker timings](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md) to measure pauses under traffic. A committed endpoint still waits for its source process to exit. The [optional telemetry integration](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) records that wait separately from preparation and activation.
+
 ## Add it to a service
 
 For the published version, add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.

@@ -9,8 +9,11 @@
 
 use alloc::boxed::Box;
 use core::fmt;
+use core::time::Duration;
 use std::io;
 use std::time::Instant;
+
+use crate::sync::Arc;
 
 use zeroize::Zeroize;
 
@@ -54,6 +57,77 @@ std::thread_local! {
 pub(crate) enum Role {
     Server,
     Client { server_sha256: [u8; 32] },
+}
+
+/// Application side of a transfer, independent of the control channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Endpoint {
+    /// Inbound connection.
+    Server,
+    /// Outbound connection.
+    Client,
+}
+
+/// A measured worker action. A successful commit alone does not establish
+/// that the successor can serve.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Phase {
+    /// Source offers an endpoint and waits for readiness.
+    Prepare,
+    /// Source drops the prepared channel and recovers its endpoint.
+    Rollback,
+    /// Source relinquishes the endpoint and attempts to signal commit.
+    Commit,
+    /// Successor stages the endpoint, including its initial authorization.
+    Stage,
+    /// Successor reports readiness and waits for a commit signal.
+    AwaitCommit,
+    /// Successor waits for the source process to exit.
+    WaitForExit,
+    /// Successor rechecks the grant, socket and authorization.
+    Reauthorize,
+    /// Successor installs the pending state.
+    Activate,
+}
+
+/// Optional, process-local observations of control operations only.
+///
+/// Implementations must be nonblocking and must not panic. Do not call a
+/// sink or perform I/O here. Observations cannot approve an operation.
+pub trait Observer: Send + Sync {
+    /// Record one completed attempt using only bounded, non-identifying fields.
+    fn observe(&self, endpoint: Endpoint, stage: Phase, success: bool, elapsed: Duration);
+}
+
+#[derive(Clone)]
+pub(crate) struct Measurements {
+    pub(crate) endpoint: Endpoint,
+    pub(crate) observer: Option<Arc<dyn Observer>>,
+}
+
+impl Measurements {
+    pub(crate) fn measure<T>(
+        &self,
+        stage: Phase,
+        action: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.time(stage, action, Result::is_ok)
+    }
+
+    fn time<T>(
+        &self,
+        phase: Phase,
+        action: impl FnOnce() -> T,
+        succeeded: impl FnOnce(&T) -> bool,
+    ) -> T {
+        let Some(observer) = &self.observer else {
+            return action();
+        };
+        let start = Instant::now();
+        let result = action();
+        observer.observe(self.endpoint, phase, succeeded(&result), start.elapsed());
+        result
+    }
 }
 
 /// A supervisor-approved process with a dedicated mutual TLS identity.
@@ -153,15 +227,21 @@ impl<T> Refused<T> {
 pub struct Prepared<T> {
     owner: T,
     channel: Channel<ServerConnection>,
+    measurements: Measurements,
 }
 
 impl<T> Prepared<T> {
     pub(crate) fn new(
         owner: T,
         result: Result<Channel<ServerConnection>, Error>,
+        measurements: Measurements,
     ) -> Result<Self, Refused<T>> {
         match result {
-            Ok(channel) => Ok(Self { owner, channel }),
+            Ok(channel) => Ok(Self {
+                owner,
+                channel,
+                measurements,
+            }),
             Err(reason) => Err(Refused {
                 reason,
                 original: Box::new(owner),
@@ -171,6 +251,8 @@ impl<T> Prepared<T> {
 
     /// Close the control connection and return the original owner to service.
     pub fn rollback(self) -> T {
+        self.measurements
+            .time(Phase::Rollback, || drop(self.channel), |_| true);
         self.owner
     }
 
@@ -179,7 +261,10 @@ impl<T> Prepared<T> {
     /// Exit the source process immediately after success. On error the commit
     /// may have reached the successor. Fail closed and never restart the source.
     pub fn commit(mut self) -> Result<(), Error> {
-        drop(self.owner);
-        self.channel.commit()
+        self.measurements
+            .measure(Phase::Commit, || {
+                drop(self.owner);
+                self.channel.commit()
+            })
     }
 }

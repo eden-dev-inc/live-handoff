@@ -5,92 +5,27 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "telemetry")]
+#[path = "common/host.rs"]
+pub mod host;
+
+#[path = "common/tls_fixture.rs"]
+mod tls_fixture;
 use live_handoff::tls::{
-    self, BufferSizes, Grant, Prepared, Refused, Worker,
+    self, BufferSizes, Prepared, Refused,
     client::{self, Client},
     rustls::{
-        self, ClientConfig, RootCertStore, ServerConfig,
-        pki_types::{CertificateDer, DnsName, PrivateKeyDer, ServerName},
-        server::WebPkiClientVerifier,
+        ServerConfig,
+        pki_types::{CertificateDer, DnsName, ServerName},
     },
     server::{self, Server},
 };
 use std::cell::Cell;
-use std::fs;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::fd::AsFd;
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::time::{Duration, Instant};
-
-const TIMEOUT: Duration = Duration::from_secs(15);
-const ALPN: &[u8] = b"echo/1";
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-fn certificate(name: &str) -> io::Result<CertificateDer<'static>> {
-    Ok(fs::read(format!("{name}.der"))?.into())
-}
-
-fn key(name: &str) -> Result<PrivateKeyDer<'static>> {
-    Ok(PrivateKeyDer::try_from(fs::read(format!("{name}.key"))?)?)
-}
-
-fn roots(ca: &str) -> Result<RootCertStore> {
-    let mut roots = RootCertStore::empty();
-    roots.add(certificate(ca)?)?;
-    Ok(roots)
-}
-
-fn server_config(ca: &str, identity: &str) -> Result<ServerConfig> {
-    let provider = std::sync::Arc::new(tls::provider());
-    let verifier =
-        WebPkiClientVerifier::builder_with_provider(roots(ca)?.into(), provider.clone()).build()?;
-    let mut config = ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .with_client_cert_verifier(verifier)
-        .with_single_cert(vec![certificate(identity)?], key(identity)?)?;
-    config.alpn_protocols = vec![ALPN.to_vec()];
-    Ok(config)
-}
-
-fn client_config(ca: &str, identity: &str) -> Result<ClientConfig> {
-    let mut config = ClientConfig::builder_with_provider(tls::provider().into())
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .with_root_certificates(roots(ca)?)
-        .with_client_auth_cert(vec![certificate(identity)?], key(identity)?)?;
-    config.alpn_protocols = vec![ALPN.to_vec()];
-    Ok(config)
-}
-
-fn read<const N: usize>(from: &mut impl Read) -> io::Result<[u8; N]> {
-    let mut bytes = [0; N];
-    from.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
-
-fn worker(host: &mut UnixStream) -> io::Result<Worker> {
-    Ok(Worker {
-        pid: u32::from_be_bytes(read(host)?),
-        executable_sha256: read(host)?,
-        certificate_sha256: read(host)?,
-    })
-}
-
-fn approved(host: &mut UnixStream) -> io::Result<client::Grant> {
-    let connection = Grant {
-        operation: read(host)?,
-        policy: read(host)?,
-        socket_cookie: u64::from_be_bytes(read(host)?),
-        client_sha256: read(host)?,
-        source: worker(host)?,
-        successor: worker(host)?,
-        deadline: Instant::now() + TIMEOUT,
-    };
-    Ok(client::Grant {
-        connection,
-        server_sha256: read(host)?,
-    })
-}
+use tls_fixture::{Result, TIMEOUT, approved, certificate, client_config, read, server_config};
 
 // The two builds add their version to each byte so the peer can verify
 // exactly which worker processed a request and detect gaps or duplicates.
@@ -196,6 +131,15 @@ fn main() -> Result<()> {
     let name = DnsName::try_from("localhost")?;
     let source_name = ServerName::try_from("localhost")?;
     let is_source = side == "source";
+    #[cfg(feature = "telemetry")]
+    let observations = host::Host::with_capacity(
+        if is_source { "source" } else { "successor" },
+        if std::env::var_os("TLS_DEMO_FULL_QUEUE").is_some() {
+            0
+        } else {
+            16
+        },
+    );
     let mut policy = grant.connection.policy;
     if !is_source && case == "refuse" {
         policy[0] ^= 1; // The replacement requires a different service policy.
@@ -223,6 +167,8 @@ fn main() -> Result<()> {
                 _ => Ok(p),
             })
             .map_err(reason)?;
+        #[cfg(feature = "telemetry")]
+        let profile = profile.with_observer(std::sync::Arc::new(observations.metrics.clone()));
         if is_source {
             let old = Server::new(profile, socket).map_err(reason)?;
             source(
@@ -257,6 +203,8 @@ fn main() -> Result<()> {
                 _ => Ok(p),
             })
             .map_err(reason)?;
+        #[cfg(feature = "telemetry")]
+        let profile = profile.with_observer(std::sync::Arc::new(observations.metrics.clone()));
         if is_source {
             let old = Client::new(profile, socket).map_err(reason)?;
             source(
