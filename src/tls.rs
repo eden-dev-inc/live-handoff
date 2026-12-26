@@ -6,12 +6,18 @@
 //! The supervisor must admit both builds and authorize each transfer. A raw
 //! [`crate::Flow`] cannot preserve a terminating endpoint's TLS state.
 //!
+//! With the `telemetry` feature, attach a shared handle on each worker via
+//! `profile.with_observer(std::sync::Arc::new(metrics.clone()))`. Both roles
+//! report control steps through the same metrics and bounded logging queue.
+//!
 //! See the [worker guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md)
 //! for scheduling, pre-commit rollback and a two-build example.
 
 pub use rustls;
 pub use rustls::client::handoff as client;
-pub use rustls::handoff::{BufferSizes, Error, Grant, Prepared, Refused, Worker};
+pub use rustls::handoff::{
+    BufferSizes, Endpoint, Error, Grant, Observer, Phase, Prepared, Refused, Worker,
+};
 pub use rustls::server::handoff as server;
 
 /// Build the single-suite provider required by both roles and their control channel.

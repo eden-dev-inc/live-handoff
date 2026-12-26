@@ -46,7 +46,7 @@ The Live Handoff archive contains these proof sources and the checker. The match
 
 ```sh
 python3 -IB live-handoff-0.5.0/verification/tls/verify.py \
-  --fork live-handoff-rustls-0.1.1 --output "$review/packaged"
+  --fork live-handoff-rustls-0.1.2 --output "$review/packaged"
 ```
 
 Use the full check on the exact release pair before uploading either crate. After any input change, review the statement, both Rust callers and the enum order before updating [sources.json](sources.json) and checking the new pair.

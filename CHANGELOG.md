@@ -6,7 +6,9 @@
 
 Enable the optional [`tls` feature](docs/tls.md) to hand off an enrolled TLS 1.3 server or client on Linux. Cooperating workers can transfer bounded TLS queues and a pending key update. The supervisor supplies approved worker identities, the original socket and a single decision. The [rustls fork](rustls/README.md) lives in this repository and builds only when selected by the application. Default TCP features and the rollout proof inputs are unchanged.
 
-The [TLS ownership proof](verification/tls/README.md) checks the shared receiver decision in `live-handoff-rustls 0.1.1` and models rollback and uncertain commit. The package includes the Lean sources and reproduction instructions. The two-build example now covers authorization revoked after commit.
+The [TLS ownership proof](verification/tls/README.md) checks the shared receiver decision in `live-handoff-rustls 0.1.2` and models rollback and uncertain commit. The package includes the Lean sources and reproduction instructions. The two-build example now covers authorization revoked after commit.
+
+Attach optional fast-telemetry and Eden Logger observations to either TLS profile. The [continuous traffic example](docs/tls-measurements.md) compares promotion and rollback with steady service, including a separate slow exchange on a shared worker.
 
 ## Registry releases
 

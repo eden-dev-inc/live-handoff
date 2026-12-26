@@ -5,6 +5,8 @@ import contextlib
 import hashlib
 import os
 from pathlib import Path
+import re
+import runpy
 import secrets
 import select
 import socket
@@ -45,17 +47,69 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).digest()
 
 
+# Reuse the same bounded-field, histogram and JSON checks as TCP upgrades.
+metrics = runpy.run_path(str(Path(__file__).with_name("verify-telemetry.py")))
+
+
+def check_observations(mode, role, side, case, body):
+    if mode == "plain":
+        if body:
+            raise RuntimeError("Unexpected output from the plain worker")
+        return
+    prefix = f"tls_{role}_"
+    refused = case in {"refuse", "over-limit"}
+    if side == "source":
+        steps = ["prepare"]
+        if not refused:
+            steps.append("rollback" if case == "rollback" else "commit")
+    else:
+        steps = ["stage"]
+        if not refused:
+            steps.append("await_commit")
+            if case != "rollback":
+                steps += ["wait_for_exit", "reauthorize"]
+                if case != "revoked":
+                    steps.append("activate")
+    failed = refused or (side == "successor" and case in {"rollback", "revoked"})
+    labels = [prefix + step for step in steps]
+    errors = labels[-1:] if failed else []
+    reports = re.findall(rf"^# BEGIN {side}\n(.*?)^# END {side}$", body, re.M | re.S)
+    if len(reports) != 1:
+        raise RuntimeError("Expected one worker report")
+    series = metrics["parse"](reports[0])
+    metrics["check"](series, "control_duration_nanoseconds_count", labels)
+    metrics["check"](series, "control_errors_total", errors)
+    logs = metrics["log_blocks"](body)
+    if mode == "telemetry":
+        assert not logs
+    elif mode == "pressure":
+        assert logs == [(side, "")]
+        metrics["check"](series, "log_rejections_total", ["full"] * len(labels))
+    else:
+        assert len(logs) == 1 and logs[0][0] == side
+        events = metrics["verify_logs"](series, logs[0][1])
+        assert events == [("LH101" if label in errors else "LH100", label) for label in labels]
+
+
 @contextlib.contextmanager
-def worker(binary, role, side, case, tcp):
+def worker(binary, role, side, case, tcp, mode):
     host, child = socket.socketpair()
-    with host, child:
+    with host, child, tempfile.TemporaryFile() as report:
         host.settimeout(20)
-        proc = subprocess.Popen([binary, role, side, case], stdin=tcp, stdout=child)
+        env = os.environ.copy()
+        env.pop("TLS_DEMO_FULL_QUEUE", None)
+        if mode == "pressure":
+            env["TLS_DEMO_FULL_QUEUE"] = "1"
+        env["EDEN_LOG_LEVEL"] = "debug;info;warn;error"
+        proc = subprocess.Popen([binary, role, side, case], stdin=tcp, stdout=child,
+                                stderr=report, env=env)
         child.close()
         try:
             yield proc, host
             if proc.wait(timeout=10) != 0:
                 raise RuntimeError(f"{side} exited with {proc.returncode}")
+            report.seek(0)
+            check_observations(mode, role, side, case, report.read().decode())
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -85,7 +139,7 @@ def peer_context(inbound):
     return ctx
 
 
-def exercise(old, new, role, case):
+def exercise(old, new, role, case, mode):
     # There is only one TCP accept. Drop the listener before either worker starts.
     with socket.create_server(("127.0.0.1", 0)) as listener:
         dialed = socket.create_connection(listener.getsockname(), timeout=20)
@@ -99,8 +153,8 @@ def exercise(old, new, role, case):
     buffered = case in {"buffered", "over-limit"}
     cookie = int.from_bytes(app.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_COOKIE", 57), 8),
                             sys.byteorder)
-    with app, peer, worker(old, role, "source", case, app) as (a, left), \
-            worker(new, role, "successor", case, app) as (b, right):
+    with app, peer, worker(old, role, "source", case, app, mode) as (a, left), \
+            worker(new, role, "successor", case, app, mode) as (b, right):
         app.close()
         # The supervisor binds both workers to the original socket, identities
         # and policy. Each gets its grant directly over its own inherited channel.
@@ -146,7 +200,8 @@ def exercise(old, new, role, case):
                 finish(stream, buffered, rollback)
     Path("transfer.sock").unlink()
     owner = "closed" if case == "revoked" else "source" if rollback else "successor"
-    print(f"tls role={role} case={case} replies={1 if case == 'revoked' else 9} owner={owner}")
+    if mode == "plain":
+        print(f"tls role={role} case={case} replies={1 if case == 'revoked' else 9} owner={owner}")
 
 
 def finish(stream, buffered, rollback):
@@ -157,7 +212,7 @@ def finish(stream, buffered, rollback):
     stream.unwrap().close()
 
 
-def main(old, new):
+def main(old, new, mode="plain"):
     if digest(old) == digest(new):
         raise RuntimeError("Use two distinct worker builds")
     os.umask(0o077)
@@ -165,8 +220,15 @@ def main(old, new):
         identities()
         for role in ("server", "client"):
             for case in ("idle", "buffered", "over-limit", "update", "rollback", "refuse", "revoked"):
-                exercise(old, new, role, case)
+                exercise(old, new, role, case, mode)
+    if mode != "plain":
+        print(f"TLS {mode} verified 14 ownership scenarios and their observed steps")
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve(strict=True) for arg in sys.argv[1:]))
+    if not __debug__ or len(sys.argv) not in {3, 4}:
+        raise SystemExit("Run with assertions and two workers, optionally followed by a mode")
+    mode = sys.argv[3] if len(sys.argv) == 4 else "plain"
+    if mode not in {"plain", "telemetry", "logging", "pressure"}:
+        raise SystemExit("Unknown observation mode")
+    main(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve(strict=True), mode)

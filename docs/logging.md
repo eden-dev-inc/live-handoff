@@ -2,6 +2,8 @@
 
 Enable `logging` to get [fast-telemetry metrics](telemetry.md) and structured events from the same decisions. One direct dependency is enough. The default and cache-only builds omit both integrations. A metrics-only application can still use `telemetry` without a logger.
 
+For TLS in the source candidate, pass the **logging-enabled** handle to the [local TLS profile](telemetry.md#tls-worker-steps) on each side. Codes `LH100` and `LH101` report a completed or failed step with its duration. For example, `LH101` with `tls_server_await_commit` can accompany a normal source rollback. An `LH101` for `tls_server_reauthorize` after source exit means the replacement cannot serve. Use the supervisor's ownership decision for recovery. A full queue increments the rejection counter and discards that log record without retrying the operation.
+
 ## Wire the application
 
 Enable structured events on the dependency in your application's `Cargo.toml`. Add `"shardmap"` to the feature list for a retained cache.

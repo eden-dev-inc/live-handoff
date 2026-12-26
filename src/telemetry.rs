@@ -361,14 +361,18 @@ impl Telemetry {
     ) -> Result<T, E> {
         let start = Instant::now();
         let result = operation();
-        let ns = nanos(start.elapsed());
+        self.control(step, result.is_ok(), start.elapsed());
+        result
+    }
+
+    fn control(&self, step: Step, success: bool, elapsed: Duration) {
+        let ns = nanos(elapsed);
         self.0.control_duration_nanoseconds.record(step, ns);
-        if result.is_err() {
+        if !success {
             self.0.control_errors_total.inc(step);
         }
         #[cfg(feature = "logging")]
-        self.log(Event::Control(step, result.is_ok(), ns));
-        result
+        self.log(Event::Control(step, success, ns));
     }
 
     pub(crate) fn started(&self, handler: Handler) {
@@ -530,6 +534,41 @@ impl Telemetry {
         }
         #[cfg(feature = "logging")]
         self.log(Event::Activated(shape, reply_sent));
+    }
+}
+
+/// Attach this handle to either TLS profile with `with_observer`.
+/// The role and phase map to a fixed control step. No callback receives
+/// the grant, endpoint state, peer address or an error string.
+#[cfg(feature = "tls")]
+impl crate::tls::Observer for Telemetry {
+    fn observe(
+        &self,
+        endpoint: crate::tls::Endpoint,
+        phase: crate::tls::Phase,
+        success: bool,
+        elapsed: Duration,
+    ) {
+        use crate::tls::{Endpoint, Phase};
+        let step = match (endpoint, phase) {
+            (Endpoint::Server, Phase::Prepare) => Step::TlsServerPrepare,
+            (Endpoint::Server, Phase::Rollback) => Step::TlsServerRollback,
+            (Endpoint::Server, Phase::Commit) => Step::TlsServerCommit,
+            (Endpoint::Server, Phase::Stage) => Step::TlsServerStage,
+            (Endpoint::Server, Phase::AwaitCommit) => Step::TlsServerAwaitCommit,
+            (Endpoint::Server, Phase::WaitForExit) => Step::TlsServerWaitForExit,
+            (Endpoint::Server, Phase::Reauthorize) => Step::TlsServerReauthorize,
+            (Endpoint::Server, Phase::Activate) => Step::TlsServerActivate,
+            (Endpoint::Client, Phase::Prepare) => Step::TlsClientPrepare,
+            (Endpoint::Client, Phase::Rollback) => Step::TlsClientRollback,
+            (Endpoint::Client, Phase::Commit) => Step::TlsClientCommit,
+            (Endpoint::Client, Phase::Stage) => Step::TlsClientStage,
+            (Endpoint::Client, Phase::AwaitCommit) => Step::TlsClientAwaitCommit,
+            (Endpoint::Client, Phase::WaitForExit) => Step::TlsClientWaitForExit,
+            (Endpoint::Client, Phase::Reauthorize) => Step::TlsClientReauthorize,
+            (Endpoint::Client, Phase::Activate) => Step::TlsClientActivate,
+        };
+        self.control(step, success, elapsed);
     }
 }
 

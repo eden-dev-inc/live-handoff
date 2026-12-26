@@ -55,6 +55,38 @@ pub(crate) enum Step {
     ReceiveCache,
     #[cfg(all(feature = "telemetry", feature = "shardmap"))]
     ActivateCache,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerPrepare,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerRollback,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerCommit,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerStage,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerAwaitCommit,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerWaitForExit,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerReauthorize,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerActivate,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientPrepare,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientRollback,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientCommit,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientStage,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientAwaitCommit,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientWaitForExit,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientReauthorize,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientActivate,
 }
 
 impl Observer {

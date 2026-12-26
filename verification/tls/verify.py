@@ -17,9 +17,9 @@ def inputs(fork):
     # for review. Only the pure activation module is compiled by Anneal.
     package = tomllib.loads((fork / "Cargo.toml").read_text())["package"]
     if (package["name"], package["version"], package["edition"]) != (
-        "live-handoff-rustls", "0.1.1", "2021"
+        "live-handoff-rustls", "0.1.2", "2021"
     ):
-        raise SystemExit("Expected live-handoff-rustls 0.1.1 (Rust 2021)")
+        raise SystemExit("Expected live-handoff-rustls 0.1.2 (Rust 2021)")
     handoff = fork / "src" / "handoff"
     parts = {
         "activation.rs": (handoff / "activation.rs").read_bytes(),

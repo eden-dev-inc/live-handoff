@@ -1,8 +1,10 @@
 # What clients wait for
 
+For the 0.5.0 candidate, compare [continuous TLS traffic](tls-measurements.md#results-from-the-050-candidate) with the [11 TCP trials](#tcp-comparison-for-050).
+
 For a 0.4.0 run with exported handler, gate and control durations alongside client observations, see [the telemetry example](telemetry.md#a-measured-example). The 0.3.1 samples below retain their original configuration.
 
-**A routing change, a request round trip and a process replacement have different clocks.** In the two-client example, the median rollback call took **0.120 µs** and the first subsequent A reply took **20.300 µs**. A separate one-socket process replacement took **1.148 ms** from launch through confirmation. None of these numbers guarantees a bound on an application's longest pause.
+**A routing change, a request round trip and a process replacement have different clocks.** In the historical 0.3.1 two-client example, the median rollback call took **0.120 µs** and the first subsequent A reply took **20.300 µs**. A separate one-socket process replacement took **1.148 ms** from launch through confirmation. None of these numbers guarantees a bound on an application's longest pause.
 
 [Run the rollout](deploy.md) · [Read the 11 trials](latency.csv) · [Service under load](#a-service-under-load) · [Measure your own service](#measure-your-own-service)
 
@@ -19,7 +21,38 @@ The script builds two independent release-mode applications against the unpacked
 
 The [sample data](latency.csv) was collected on 24 December 2026 with the 0.3.1 candidate source, Rust 1.93.0, rustix 1.1.7 and one physical CPU core with both hardware threads available. Two external applications at 1.0.0 and 2.0.0 used the same library and different handlers. TCP only, no TLS, cache, database or external network. Other jobs used separate cores on the host. These small samples illustrate how to interpret the output. Timing, scheduler noise and dependency resolution can vary.
 
-## Canary and rollback
+## TCP comparison for 0.5.0
+
+On 26 December 2026 we ran [11 trials](tcp-trials.csv) of the two-build canary and one-socket echo at the [same revision](https://github.com/eden-dev-inc/live-handoff/commit/b947c374b86dbba256c770dd875f29d2c8a990d6) as the [TLS experiment](tls-measurements.md#inputs-and-data). This TCP run used two reserved physical cores on the same host and a 2,700 MiB memory cap. Each canary returned all seven expected replies exactly once. The measurements below use **microseconds**. Each range covers the 11 reported values for that field.
+
+| Interval | Median µs | Range µs |
+| --- | ---: | ---: |
+| Start B | 716.986 | 693.296–744.367 |
+| Advance the canary | 0.330 | 0.280–0.510 |
+| First B round trip | 40.700 | 36.080–47.220 |
+| Routing rollback call | 0.130 | 0.110–0.430 |
+| First A round trip after rollback | 22.410 | 19.371–25.600 |
+| Direct median | 25.400 | 25.251–29.690 |
+| Direct p99 | 36.670 | 32.980–46.611 |
+| Tracked A median | 25.630 | 25.380–29.851 |
+| Tracked A p99 | 36.851 | 34.880–39.890 |
+| Closed gate through commit | 62.220 | 51.651–73.691 |
+| Launch through confirmation | 1022.199 | 945.078–1089.339 |
+| Tracked B median | 25.541 | 25.090–29.891 |
+| Tracked B p99 | 35.251 | 30.740–39.420 |
+
+The routing call changes where the next request goes. It keeps both sockets on A. The echo experiment replaces the worker and sends no requests across that interval. For observed pauses with work in flight, see [the TLS trials](tls-measurements.md#results-from-the-050-candidate).
+
+| Application | Build A SHA-256 | Build B SHA-256 |
+| --- | --- | --- |
+| `rollout` | `71ca8967034a5928685e0256ac1edcdc32e537e9999a573e97e331f97f7290fe` | `040bd573562958027c3628f2c2097b15e6d4160aa01f982156801ea6ff626b5f` |
+| `measure` | `d0cef40b47f6c428b7aad646a4bd5b781aaa33dc648784767f65172b80c293e5` | `0e5c71267f379f3e744dc9fa8411e6bf8d02daaea120cf56d3a23c5c7f489be6` |
+
+## Historical TCP measurements
+
+The following canary and socket results use the 0.3.1 sample described above.
+
+### Canary and rollback
 
 The [rollout example](../examples/rollout.rs) keeps A in control of both TCP sockets. B is a child reached over a local pipe. Request 2 is waiting on A while the first B reply arrives. Request 5 still uses B. Rollback changes the choice for the next request. The client continues on the existing connection. Across 11 trials the two clients per trial received all **77 replies** exactly once.
 
@@ -35,7 +68,7 @@ The `canary_ns` line reports **nanoseconds**. Each table value is in **microseco
 
 The timers use a local monotonic clock. Sub-microsecond calls include measurement overhead. The round trip starts immediately before writing the request and ends when the client has read its complete reply. Logs, a human decision, time until the next request and any preceding wait for a safe boundary fall outside it. A request already admitted to B can finish on B after rollback. See [the executable rollback check](deploy.md#4-verify-rollback-with-a-request-still-running).
 
-## One TCP socket across process replacement
+### One TCP socket across process replacement
 
 The [measure example](../examples/measure.rs) first measures a direct one-byte echo on a separate socket. Then it measures a tracked worker on A, transfers the same tracked socket once and measures B. Each window discards 256 warmups and times 4,096 acknowledged requests with TCP_NODELAY. For each sorted window the example reads zero-based positions 2,048 and 4,055. The table takes the median of each reported statistic over 11 runs.
 
