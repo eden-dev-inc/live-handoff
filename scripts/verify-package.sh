@@ -324,7 +324,7 @@ EOF
                 cd ../"load-$side"
                 cat >>Cargo.toml <<'EOF'
 [dev-dependencies]
-rustix = { version = "1.1.6", features = ["net"] }
+rustix = { version = "1.1.6", features = ["event", "net", "time"] }
 [[example]]
 name = "tls-load"
 path = "examples/common/tls_load.rs"

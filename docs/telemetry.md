@@ -85,16 +85,50 @@ The control duration histogram and error counter reuse the existing `step` label
 
 | Worker | Step | Interval |
 | --- | --- | --- |
-| Source | `prepare` | Check eligibility, offer the endpoint and wait for readiness. A refusal leaves the original recoverable. |
+| Source | `preflight` | Authenticate B and bind the grant during live service on the split path. |
+| Source | `prepare` | Check eligibility, offer current state and wait for readiness. The one-call path includes control authentication here. |
 | Source | `rollback` | Close the prepared channel and recover the original endpoint. |
 | Source | `commit` | Release the original and attempt the commit signal. An error is irreversible. |
-| Successor | `stage` | Check the initial grant, stage the endpoint and verify initial authorization. |
+| Successor | `accept` | Authenticate A on the dedicated control channel. This is part of `stage`. |
+| Successor | `stage` | Check the initial grant, establish control, wait for the offer, restore state and verify initial authorization. A may still serve during this interval. |
 | Successor | `await_commit` | Report readiness and wait for commit. A pre-commit rollback closes this channel. |
 | Successor | `wait_for_exit` | Wait for the original process to exit. |
 | Successor | `reauthorize` | Recheck the socket, grant and current authorization. |
 | Successor | `activate` | Install pending state. The application still has to resume I/O. |
+| Supervisor | `promote_pause` | From stopping A on this socket until B can serve, including source exit, reauthorization, installation, flushing and dispatch. |
+| Supervisor | `rollback_pause` | From stopping A until the rolled-back endpoint is back in service on A. |
+| Supervisor | `refused_pause` | From stopping A until A can serve after a refusal. The failed `prepare` remains visible. |
+| Supervisor | `failed_attempt` | Time from parking to a terminal failure or uncertain outcome. This increments the error counter. There is no completed pause sample. |
+| Supervisor | `cleanup` | One deferred cleanup operation, such as reaping a retired process after service resumes. Work required for service stays inside the pause. |
 
-For example, a failed `tls_client_reauthorize` increments `live_handoff_control_errors_total{step="tls_client_reauthorize"}` without recording an activation. Never reopen a committed source based on a metric. An exit wait can overlap another socket's preparation. Use [client measurements](tls-measurements.md) to determine the pause.
+The host sees the dispatch boundary. Report the outcome **once per parked connection** with `record_tls_outcome`. Use one supervisor clock or two readings of the same host's `CLOCK_MONOTONIC` within one time namespace. A preflight failure leaves A running and has no pause sample. If service never resumes, use `TlsOutcome::Failed` and monitor recovery separately. Report shared cleanup once, even for a group of sockets.
+
+```rust
+#[cfg(feature = "tls")]
+fn record(
+    metrics: &live_handoff::telemetry::Telemetry,
+    outcome: live_handoff::telemetry::TlsOutcome,
+    parked: std::time::Instant,
+    observed: std::time::Instant,
+) {
+    if let Some(elapsed) = observed.checked_duration_since(parked) {
+        metrics.record_tls_outcome(live_handoff::tls::Endpoint::Server, outcome, elapsed);
+    }
+}
+
+#[cfg(feature = "tls")]
+fn retired(
+    metrics: &live_handoff::telemetry::Telemetry,
+    success: bool,
+    elapsed: std::time::Duration,
+) {
+    metrics.record_tls_cleanup(live_handoff::tls::Endpoint::Server, success, elapsed);
+}
+```
+
+Use `live_handoff_control_duration_nanoseconds_bucket{step="tls_server_promote_pause"}` for the distribution of inbound promotion pauses. `preflight`, `stage` and worker actions overlap. Adding worker durations double-counts time. Never subtract preparation from request latency. Use the original send-to-reply intervals and keep the [pooled and per-client tails](tls-measurements.md#interpret-the-samples) separate. A custom `tls::Observer` can implement the optional `observe_setup` callback to see preflight and accept alongside the original phases.
+
+For example, a failed `tls_client_reauthorize` increments `live_handoff_control_errors_total{step="tls_client_reauthorize"}` without recording an activation. Never reopen a committed source based on a metric. An exit wait can overlap another socket's preparation. Compare the pause with the [observed client wait](tls-measurements.md).
 
 ## Read a canary and rollback
 

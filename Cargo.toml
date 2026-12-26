@@ -44,11 +44,15 @@ name = "cache"
 required-features = ["shardmap"]
 
 [dependencies]
-rustls = { package = "live-handoff-rustls", path = "rustls", version = "=0.1.2", optional = true, default-features = false, features = ["native-handoff"] }
+rustls = { package = "live-handoff-rustls", path = "rustls", version = "=0.1.3", optional = true, default-features = false, features = ["native-handoff"] }
 eden_logger = { version = "=0.1.2", optional = true, default-features = false, features = ["sink"] }
 fast-telemetry = { version = "=0.11.0", optional = true, default-features = false, features = ["macros", "runtime"] }
 rustix = { version = "1.1.6", features = ["net"] }
 shardmap = { version = "=0.12.1", optional = true, default-features = false, features = ["codec", "succession"] }
+
+[dev-dependencies]
+# The timing example polls ready sockets and compares one host clock.
+rustix = { version = "1.1.6", features = ["event", "net", "time"] }
 
 [lints.rust]
 # The library forbids unsafe code. The cache example audits the host's single native import.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.1.3
+
+Run `Profile::preflight` while the enrolled endpoint keeps serving. At a request boundary, `prepare_with` consumes the single-use control channel and checks the current connection. Both roles retain `prepare` and the same wire format, commit, source exit and authorization checks. The optional observer can time setup separately.
+
 ### 0.1.2
 
 Both TLS profiles accept an optional observer for handoff timings and outcomes. Observations exclude application data and identifiers. The wire format and ownership checks are unchanged.

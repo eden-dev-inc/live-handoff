@@ -23,7 +23,7 @@ use crate::handoff::buffers::{self, BufferPolicy, Pending};
 use crate::handoff::state::{Context, MAX_STAPLE, Outgoing};
 pub use crate::handoff::{BufferSizes, Error, Grant as ConnectionGrant, Worker};
 use crate::handoff::{Channel, Role, TransportKey, cookie, digest, established, supported};
-use crate::handoff::{Endpoint, Measurements, Observer, Phase};
+use crate::handoff::{Endpoint, Measurements, Observer, Phase, Setup};
 use crate::msgs::codec::{Codec, Reader};
 use crate::sync::Arc;
 use crate::verify::ServerCertVerified;
@@ -43,6 +43,9 @@ pub type Refused = crate::handoff::Refused<Client>;
 /// Choose [commit](crate::handoff::Prepared::commit) or
 /// [rollback](crate::handoff::Prepared::rollback) exactly once.
 pub type Prepared = crate::handoff::Prepared<Client>;
+
+/// A control connection ready for [Client::prepare_with].
+pub type Preflight = crate::handoff::Preflight<Grant>;
 
 /// The supervisor independently supplies both pins and the operation to each worker.
 /// Never take these values from the other worker.
@@ -137,6 +140,34 @@ impl Profile {
     pub fn with_observer(mut self, observer: Arc<dyn Observer>) -> Self {
         self.measurements.observer = Some(observer);
         self
+    }
+
+    /// Authenticate the replacement while the enrolled client keeps serving.
+    ///
+    /// Run this blocking call on a clone of the enrollment profile while the
+    /// replacement runs [Client::receive]. No application state is captured.
+    /// The deadline covers setup, the wait for a boundary and the transfer.
+    /// On failure keep serving. Use a fresh grant for any retry.
+    pub fn preflight(
+        &self,
+        control: UnixStream,
+        authentication: ServerConfig,
+        grant: Grant,
+    ) -> Result<Preflight, Error> {
+        self.measurements
+            .setup(Setup::Preflight, || {
+                grant.connection.remaining()?;
+                if grant.connection.policy != self.policy
+                    || grant.connection.socket_cookie == 0
+                    || grant.connection.client_sha256 == [0; 32]
+                    || grant.server_sha256 == [0; 32]
+                {
+                    return Err(Error::Unauthorized);
+                }
+                let channel =
+                    Channel::source(control, authentication, &grant.connection, grant.role())?;
+                Ok(Preflight { grant, channel })
+            })
     }
 
     /// Opt into bounded TLS queues. Both workers must set identical limits.
@@ -401,6 +432,23 @@ impl Client {
         Prepared::new(self, result, measurements)
     }
 
+    /// At an application boundary, park this client and offer its current state.
+    ///
+    /// Consume the result of [Profile::preflight] only once. The socket,
+    /// policy, worker and deadline must still match. On [Refused], resume
+    /// the original owner. Only a [Prepared] owner can commit or roll back.
+    pub fn prepare_with(self, preflight: Preflight) -> Result<Prepared, Refused> {
+        let measurements = self.profile.measurements.clone();
+        let result = measurements.measure(Phase::Prepare, || {
+            let Preflight { grant, mut channel } = preflight;
+            channel.recheck(&grant.connection)?;
+            grant.check(&self.stream.sock, self.profile.policy)?;
+            channel.send(self.capture(&grant)?)?;
+            Ok(channel)
+        });
+        Prepared::new(self, result, measurements)
+    }
+
     fn offer(
         &self,
         control: UnixStream,
@@ -462,13 +510,15 @@ impl Client {
         let measurements = profile.measurements.clone();
         let (mut client, mut channel, pending) = measurements.measure(Phase::Stage, || {
             grant.check(&socket, profile.policy)?;
-            let mut channel = Channel::successor(
-                control,
-                authentication,
-                source_name,
-                &grant.connection,
-                grant.role(),
-            )?;
+            let mut channel = measurements.setup(Setup::Accept, || {
+                Channel::successor(
+                    control,
+                    authentication,
+                    source_name,
+                    &grant.connection,
+                    grant.role(),
+                )
+            })?;
             let (conn, pending) = channel.stage(profile.buffers, |key, frame| {
                 Self::restore(&profile, &grant, key, frame, &authorize)
             })?;

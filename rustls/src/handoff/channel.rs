@@ -256,6 +256,16 @@ impl Channel<ServerConnection> {
         Self::connect(conn, stream, grant, role, grant.source, grant.successor)
     }
 
+    // Setup can finish well before the application chooses a boundary.
+    // Check the original process binding and budget again before capture.
+    pub(crate) fn recheck(&self, grant: &Grant) -> Result<(), Error> {
+        grant.remaining()?;
+        if grant.source.pid != std::process::id() {
+            return Err(Error::Unauthorized);
+        }
+        require_live(&self.peer)
+    }
+
     pub(crate) fn send(&mut self, state: state::Outgoing<'_>) -> Result<(), Error> {
         // Retire the one-use wrapping key before waiting for readiness.
         let frame = Zeroizing::new(state.seal(&self.key.take().ok_or(Error::Invalid)?)?);

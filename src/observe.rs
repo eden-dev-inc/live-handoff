@@ -72,6 +72,20 @@ pub(crate) enum Step {
     #[cfg(all(feature = "tls", feature = "telemetry"))]
     TlsServerActivate,
     #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerPreflight,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerAccept,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerPromotePause,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerRollbackPause,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerRefusedPause,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerFailedAttempt,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsServerCleanup,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
     TlsClientPrepare,
     #[cfg(all(feature = "tls", feature = "telemetry"))]
     TlsClientRollback,
@@ -87,6 +101,20 @@ pub(crate) enum Step {
     TlsClientReauthorize,
     #[cfg(all(feature = "tls", feature = "telemetry"))]
     TlsClientActivate,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientPreflight,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientAccept,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientPromotePause,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientRollbackPause,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientRefusedPause,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientFailedAttempt,
+    #[cfg(all(feature = "tls", feature = "telemetry"))]
+    TlsClientCleanup,
 }
 
 impl Observer {

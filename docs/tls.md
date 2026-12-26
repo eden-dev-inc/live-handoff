@@ -28,7 +28,7 @@ On Linux x86-64 use Rust 1.93 or newer, a C toolchain, CMake, Bash, Python 3.12 
 bash scripts/verify-package.sh --tls
 ```
 
-The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once. Six scenarios per role check the build that answers each of nine requests and require an orderly TLS shutdown. A seventh revokes permission after commit and checks that neither worker keeps serving.
+The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once. In the original one-call path, six scenarios per role check the build that answers each of nine requests and require an orderly TLS shutdown. A seventh revokes permission after commit and checks that neither worker keeps serving.
 
 | Case | Expected result |
 | --- | --- |
@@ -40,9 +40,13 @@ The [supervisor](../scripts/verify-tls.py) creates temporary test identities and
 | `refuse` | B requires a different policy. Preparation fails and A keeps the original connection. |
 | `revoked` | B passes initial verification, then loses authorization. A has committed and exited. B refuses to activate, so the connection closes after one reply. |
 
+The `live-` cases run those seven scenarios again with split preparation. The supervisor holds B before control authentication until A has sent two more numbered replies on the same socket. A answers a fourth request after authentication and before capture. In `live-refuse`, B rejects the peer at staging. In `live-revoked`, the connection closes after the fourth reply.
+
+Two more cases exercise the limits of early setup. In `live-misbound` the grant and B's dormant socket agree with each other but differ from A's live endpoint. A rejects the switch at the boundary and resumes. In `live-declined` B rejects the policy before authentication completes. A never parks and keeps serving.
+
 The deliberate hold tests ownership. Do not use this example as a downtime benchmark. Its local test authority and fixed workload are only for demonstration. The [existing measurements](latency.md) identify the separate workloads they cover.
 
-Run [the continuous traffic comparison](tls-measurements.md) to measure pauses separately. The packaged checks repeat the seven scenarios per role with [metrics](telemetry.md#tls-worker-steps), [logging](logging.md) and a saturated log queue. Each run checks the same socket, reply order and owner. The logging check reconciles each measured duration and result with the corresponding record.
+Run [the continuous traffic comparison](tls-measurements.md) to measure pauses separately. The packaged checks repeat all 16 scenarios per role with [metrics](telemetry.md#tls-worker-steps), [logging](logging.md) and a saturated log queue. Each run checks the same socket, reply order and owner. The logging check reconciles each measured duration and result with the corresponding record.
 
 ## Enroll before the handshake
 
@@ -73,6 +77,41 @@ Finish the builder with a mandatory client verifier, the service certificate and
 
 The profiles disable session resumption and key logging. Early data, half-RTT writes, secret extraction, raw public keys and FIPS configurations are outside this profile. Use a fresh handshake when the peer or service needs a different policy.
 
+## Authenticate while serving
+
+On A, keep a clone of the profile used at enrollment. Give the clone, a fresh direct control connection and the approved grant to a setup task. Start B's `receive` at the same time. B authenticates A, then waits for an offer without touching application traffic. Only A handles requests. Setup uses neither the live socket nor a copy of its TLS state.
+
+```rust
+use live_handoff::tls::{self, rustls, server};
+use std::{io, os::unix::net::UnixStream, thread::{self, JoinHandle}};
+
+fn start(
+    profile: &server::Profile,
+    control: UnixStream,
+    identity: rustls::ServerConfig,
+    grant: tls::Grant,
+) -> io::Result<JoinHandle<Result<server::Preflight, tls::Error>>> {
+    let setup = profile.clone();
+    thread::Builder::new().spawn(move || setup.preflight(control, identity, grant))
+}
+
+fn at_boundary(
+    active: server::Server,
+    ready: server::Preflight,
+) -> Result<server::Prepared, server::Refused> {
+    active.prepare_with(ready)
+}
+```
+
+1. Continue dispatching on the active owner. Collect the task result on a control thread or after `is_finished()`. A blocking join in the request loop would put setup back on the critical path. If setup fails, keep serving on A.
+2. When setup succeeds, finish the current exchange and account for application buffers. If you cannot reach a safe boundary within the original deadline, drop the single-use preflight and keep A active. A retry requires a new operation, grant and channel.
+3. Stop dispatching that socket, start the [pause timer](telemetry.md#tls-worker-steps) and call `prepare_with`. The source checks the worker, deadline, socket, policy and **current** connection state. Only now can B verify the offered state and initial authorization.
+4. [Resolve ownership](#commit-and-recovery). Register a recovered A immediately, independently of its neighbors. On promotion B also needs source exit, fresh authorization, activation and any required flush. Stop the timer when the selected owner can actually handle work.
+
+For an outbound connection use `client::Profile`, `client::Grant`, `client::Preflight` and `client::Client` in the same sequence. The [worker example](../examples/tls.rs) runs both paths. The original `prepare` call still works when a longer pause is acceptable. It performs control authentication while the endpoint is parked.
+
+A process serving multiple endpoints has a shared exit condition. Plan its exit before committing any of them. Keep serving neighbors while a slow request finishes, or use smaller worker groups for independent exit. Set a policy for partial failure before starting. Rolling back one endpoint cannot undo a commit on another. For a canary that must remain reversible, keep the TLS owner on A and [route individual requests](rollout.md) until the commit decision.
+
 ## Choose a stopping point
 
 Stop new work on the selected connection at an application boundary. Account for outstanding application buffers and side effects before transferring. Kernel input stays with the socket. Both workers must use matching profiles.
@@ -89,7 +128,7 @@ These bounds apply to rustls queues. They never transfer an application heap, ru
 2. Record the socket cookie at accept or connect. Keep a dormant duplicate for the replacement. B must never register or drive that socket before `receive` succeeds.
 3. Supply each worker with the same fresh `tls::Grant` independently. Bind a unique nonzero operation, the policy covering the service, tenant and authorization rules, both process IDs, distinct approved executable digests, distinct control certificate pins, the socket cookie and the original client's leaf pin. For an outbound endpoint use `client::Grant` with the upstream server pin too. Use a bounded monotonic deadline. Check identities against your own authority.
 4. Use separate control identities and a fresh Unix connection directly from B to a listener created by A. A socket pair created by the supervisor cannot establish these worker identities. Keep the channel exclusive and impose a setup deadline.
-5. A calls `prepare` while B calls `receive` with its fresh profile, expected control DNS name and application authorization callback. B rechecks the peer and current policy before readiness and after A exits. Make the callback safe to call twice. Keep the handoff state and certificates out of logs.
+5. A calls `preflight` and then `prepare_with`, or uses `prepare`, while B calls `receive` with its fresh profile, expected control DNS name and application authorization callback. B rechecks the peer and current policy before readiness and after A exits. Make the callback safe to call twice. Keep the handoff state and certificates out of logs.
 
 ## Commit and recovery
 
@@ -97,6 +136,7 @@ The [TLS ownership proof](../verification/tls/README.md) checks the shared Rust 
 
 | Observation | Action |
 | --- | --- |
+| Setup fails or is cancelled | Keep dispatching on A. Discard the attempt and use a fresh grant on retry. |
 | A receives `Refused` before commit | `refusal.resume()` returns the original owner. Resolve the cause or drain. |
 | A has a `Prepared` owner and elects to cancel | Call `prepared.rollback()` and continue on A. B cannot activate. |
 | A calls `prepared.commit()` | Relinquish ownership permanently and exit promptly. A successful commit still requires A to exit before B can activate. |

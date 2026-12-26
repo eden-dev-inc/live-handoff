@@ -21,7 +21,7 @@ use crate::common_state::Protocol;
 use crate::handoff::buffers::{self, BufferPolicy};
 pub use crate::handoff::{BufferSizes, Error, Grant, Worker};
 use crate::handoff::{Channel, Role, cookie, digest, established, supported};
-use crate::handoff::{Endpoint, Measurements, Observer, Phase};
+use crate::handoff::{Endpoint, Measurements, Observer, Phase, Setup};
 use crate::sync::Arc;
 use crate::{ClientConfig, NoKeyLog, ProtocolVersion, StreamOwned};
 
@@ -41,6 +41,9 @@ pub type Refused = crate::handoff::Refused<Server>;
 /// Choose [commit](crate::handoff::Prepared::commit) or
 /// [rollback](crate::handoff::Prepared::rollback) exactly once.
 pub type Prepared = crate::handoff::Prepared<Server>;
+
+/// A control connection ready for [Server::prepare_with].
+pub type Preflight = crate::handoff::Preflight<Grant>;
 
 /// The service's explicit TLS and authorization profile.
 #[derive(Clone)]
@@ -88,6 +91,32 @@ impl Profile {
     pub fn with_observer(mut self, observer: Arc<dyn Observer>) -> Self {
         self.measurements.observer = Some(observer);
         self
+    }
+
+    /// Authenticate the replacement while the enrolled server keeps serving.
+    ///
+    /// Run this blocking call on a clone of the enrollment profile while the
+    /// replacement runs [Server::receive]. No application state is captured.
+    /// The deadline covers setup, the wait for a boundary and the transfer.
+    /// On failure keep serving. Use a fresh grant for any retry.
+    pub fn preflight(
+        &self,
+        control: UnixStream,
+        authentication: ServerConfig,
+        grant: Grant,
+    ) -> Result<Preflight, Error> {
+        self.measurements
+            .setup(Setup::Preflight, || {
+                grant.remaining()?;
+                if grant.policy != self.policy
+                    || grant.socket_cookie == 0
+                    || grant.client_sha256 == [0; 32]
+                {
+                    return Err(Error::Unauthorized);
+                }
+                let channel = Channel::source(control, authentication, &grant, Role::Server)?;
+                Ok(Preflight { grant, channel })
+            })
     }
 
     /// Opt into bounded TLS queues. Both workers must set identical limits.
@@ -236,6 +265,23 @@ impl Server {
         Prepared::new(self, result, measurements)
     }
 
+    /// At an application boundary, park this server and offer its current state.
+    ///
+    /// Consume the result of [Profile::preflight] only once. The socket,
+    /// policy, worker and deadline must still match. On [Refused], resume
+    /// the original owner. Only a [Prepared] owner can commit or roll back.
+    pub fn prepare_with(self, preflight: Preflight) -> Result<Prepared, Refused> {
+        let measurements = self.profile.measurements.clone();
+        let result = measurements.measure(Phase::Prepare, || {
+            let Preflight { grant, mut channel } = preflight;
+            channel.recheck(&grant)?;
+            self.check_socket(&grant)?;
+            channel.send(state::capture(&self, &grant)?)?;
+            Ok(channel)
+        });
+        Prepared::new(self, result, measurements)
+    }
+
     fn offer(
         &self,
         control: UnixStream,
@@ -271,8 +317,9 @@ impl Server {
         let (mut server, mut channel, pending) = measurements.measure(Phase::Stage, || {
             let mut server = Self::new(profile, socket)?;
             server.check_socket(&grant)?;
-            let mut channel =
-                Channel::successor(control, authentication, source_name, &grant, Role::Server)?;
+            let mut channel = measurements.setup(Setup::Accept, || {
+                Channel::successor(control, authentication, source_name, &grant, Role::Server)
+            })?;
             let pending = channel.stage(server.profile.buffers, |key, frame| {
                 state::restore(&mut server, &grant, key, frame)
             })?;

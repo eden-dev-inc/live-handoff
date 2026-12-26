@@ -1,8 +1,10 @@
 # Measure a TLS upgrade under traffic
 
-A grant covers one endpoint. An inbound TLS server and an outbound TLS client follow the same ownership checks. The successor cannot serve until the source **process** has exited. A slow exchange on one connection can therefore delay other committed connections in that process. Connections on a different source can keep serving. This is separate from switching a [request handler](rollout.md) while the original host keeps the sockets.
+An upgrade can take seconds while requests keep flowing. Measure **request latency** on the peer and **handoff pause** on each socket. Live preparation belongs to the total operation. It affects the latency numbers only through delays that a request actually experiences, such as CPU contention.
 
-[Read the results](#results-from-the-050-candidate) · [Download the trial data](tls-trials.jsonl) · [Compare plain TCP](latency.md#tcp-comparison-for-050)
+A committed TLS endpoint still needs its source process to exit. The [split API](tls.md#authenticate-while-serving) lets A wait for slow exchanges while continuing to serve its neighbors. Different workers can exit independently. A service that needs reversible per-request switching can [route requests](rollout.md) without moving the TLS owner.
+
+[Read the results](#results-from-the-050-candidate) · [Earlier trial data](tls-trials.jsonl) · [Compare plain TCP](latency.md#tcp-comparison-for-050)
 
 ## Reproduce the run
 
@@ -22,34 +24,50 @@ The [driver](../scripts/measure-tls.py) keeps one request outstanding per connec
 
 ## What the workers do
 
-The [worker](../examples/common/tls_load.rs) serves a group of up to 64 connections by default. There are two distinct builds per group. They reuse their own configuration and prepare the local control sockets before timing. The source serves round-robin until the supervisor starts that group. Up to four lanes finish one request per endpoint and call prepare. Each receiver waits in its own blocking thread until the grant is resolved. The application uses the existing rustix transport dependency to receive dormant descriptors from its test supervisor.
+The [example worker](../examples/common/tls_load.rs) serves up to 64 sockets per process by default. Two builds run for each group. Before timing they load their configuration, connect private control sockets and complete application TLS enrollment. When the supervisor sends grants, up to four lanes on A run `preflight` while the dispatcher keeps answering the same connections. Each receiver on B waits in its own thread. A keeps its neighbors live until the group's controls are warm.
+
+In a transitioning group the dispatcher polls for readable owners between control messages. A free transfer lane asks for one owner at a time. At a completed request boundary A removes that owner from dispatch, captures fresh state and waits for B's readiness. An activated or recovered owner can rejoin service as soon as its own decision allows it. Stable groups use round-robin service. This echo workload has one complete, fixed-size request in flight on every connection. Use a bounded, nonblocking application parser for peers that can send incomplete frames or go idle.
 
 | Run | Action |
 | --- | --- |
-| Promotion | Each source commits once it can. The process exits after every member has committed. Each receiver verifies exit and authorization, installs the endpoint and answers its first request. The group then resumes round-robin service on B. |
-| Baseline | A keeps serving without a transfer. The driver follows the preceding promotion's group durations, advancing on the next reply. |
-| Rollback | A rolls back each prepared transfer and continues on the same sockets. B never serves. Its wait for a commit ends with a closed channel. |
-| Slow probe | Once per role at 256 connections, delay one application reply by 250 ms on the last member of the first group. Otherwise follow promotion. Keep this observation separate from ordinary runs. |
+| `promote` | A commits each prepared socket and exits after its last commit. Each B checks exit and authorization, activates, flushes and registers its own socket. |
+| `baseline` | A keeps serving. The driver follows each preceding promotion wave's duration and advances on the next reply. |
+| `rollback` | A cancels each offer and immediately registers the returned owner. B sees a closed channel while awaiting commit and never serves. |
+| `slow` | Hold one final application request open for 250 ms. A keeps serving its neighbors until that request finishes, then promotes the group. |
+| `slow-rollback` | Apply the same delay but let the other connections roll back and resume independently during it. |
 
-Only one group changes at a time. The next starts after every member of the active group has returned **two** replies from the selected owner. This includes the wait for the rest of the group to finish after the first individual reply. There is no deliberate wait after commit. The [ownership example](tls.md#try-both-roles) separately checks exclusion by holding the old worker alive for 50 ms.
+The two slow probes run once per role at 256 connections on the last member of the first group. The remaining groups run the corresponding ordinary action. Only one group changes at a time. The supervisor starts the next group after seeing **two** post-decision replies on every socket in the current group. The [functional ownership test](tls.md#try-both-roles) separately holds A alive for 50 ms after commit. The timing driver has no such hold.
 
-At 4,096 connections and group size 64, provision for 64 pairs of worker processes, up to 64 receiver threads and four source lanes in the active group, plus the driver and launch tools. Allow for over 4,500 descriptors in the driver. It can raise its soft limit up to the existing hard limit. Reducing group size shortens the shared exit dependency but requires more processes.
+At 4,096 connections and group size 64, allow for 64 pairs of processes, up to 64 receiver threads and four source lanes in the active group, plus the driver and launch tools. The driver needs over 4,500 file descriptors and can raise its soft limit up to its existing hard limit. A smaller group reduces the shared exit dependency and requires more processes.
 
 ## Interpret the samples
 
-The first JSON object records both executable digests, the peer software, available logical CPUs, file descriptor limit and warmup count. Later objects describe independent trials. All timing fields ending in `_ns` use nanoseconds. The driver uses one monotonic clock. Stage measurements use the respective worker's monotonic clock.
+The driver emits JSON lines. Schema 2 starts each run with both executable digests, peer versions, CPU and descriptor limits and warmup count. All fields ending in `_ns` use nanoseconds. The four entries of each distribution are **p50, p95, p99 and maximum** by nearest rank. Keep the following clocks separate.
 
-- `window_ns` spans the first command through the final group's response boundary. `wave_ns` contains each group's duration. Setup, handshakes and final shutdown are outside that window.
-- `worst_rtt_ns` takes the longest request round trip on each connection, then reports p50, p95, p99 and maximum across connections by nearest rank. `worst_spacing_ns` uses each connection's longest gap between replies. Client samples cover replies completed in the window. They include the request already outstanding when measurement starts and exclude replies during final drain. The separate per-client file reports those four percentiles over each client's own round trips.
-- `first_after_ns` measures time from each group's command to each member's first reply from the selected owner. `first_after_rtt_ns` measures only that request. `neighbors_first_after_ns` restricts the first clock to the first group's members other than its last one, the delayed connection in the slow probe. All three use the same nearest-rank percentiles. Baselines have no owner decision. The per-client file uses a zero-based enrollment index.
-- `all_waiting_ns` is the longest interval from completion of the latest send until the next observed reply while every client has an unanswered request. `group_waiting_ns` restricts the calculation to the active group. Both include scheduling and the single Python event loop. A reply may already be queued in the kernel.
-- `other_replies_first_group` counts replies from all other groups during the first wave. `commits_before_slow_reply` counts successful source commit signals observed before writing the delayed response. `exit_max_ns` is the largest receiver wait for source exit in the trial.
-- Each `*_sum_ns` totals a [control step](telemetry.md#tls-worker-steps) over all endpoints. Several steps overlap across workers. Dividing by the connection count gives a mean per attempt for these successful trials. Adding phase sums would double-count work.
-- `measured_replies` counts replies observed in the window. `verified_replies` also includes warmup traffic and final outstanding exchanges. It excludes the enrollment exchange. All checks must pass before a trial reports success.
+| Field | Population and interval |
+| --- | --- |
+| `rtt_ns` | Every measured request pooled across clients, from the start of its send to receipt of the complete reply. Only replies arriving in the window count, including requests already in flight at its start. |
+| `worst_rtt_ns` | One maximum round trip per socket. Its p99 answers how long a particularly affected client waited at worst. It weights each connection equally. |
+| `worst_spacing_ns` | Each connection's largest interval between successive replies, including time to send the next request. |
+| `setup_ns` | One source preflight per socket, from starting control authentication to a usable channel. A can serve throughout. `live_replies` counts replies during that socket's setup and `live_sockets` counts sockets with at least one. |
+| `boundary_wait_ns` | Time between control readiness and parking. Includes any remaining live work and waiting for a lane. |
+| `pause_ns` | One interval per socket from removal from dispatch on A until registration on the selected owner. Includes final capture and decision. Promotion also includes required process exit, reauthorization, installation, flush and scheduling. |
+| `decision_ns`, `exit_ns`, `activate_ns` | Per-socket time from parking through the source decision, B's wait for source exit and B's installation time, respectively. Only promotions have the last two. |
+| `cleanup_ns` | One interval per retired worker to reap it and close its supervisor channel after the traffic window. Required source exit stays inside each promotion pause. |
+| `first_after_ns`, `first_after_rtt_ns` | Time from that group's command to each socket's first post-decision reply, and the actual round trip of that request. `neighbors_first_after_ns` restricts the former to the first group's other members. |
+| `wave_ns`, `window_ns` | The ordered list of group durations and the entire observation window from the first command through the final group's second replies. Both include live preparation. |
 
-The harness enables metrics and exports them locally at shutdown. The source writes its report before exit, so the exit wait and observed client delays include that work. It reconciles counts and expected error steps for each process. Logging stays off in the timing run. Use `bash scripts/verify-package.sh --tls` to check structured logs and queue pressure separately. Compare baseline and transfer under the same conditions. These measurements cannot predict a deadline on another host.
+The driver and both workers use the same Linux `CLOCK_MONOTONIC` in one time namespace for cross-process intervals. The supervisor pairs events by enrollment order. It rejects missing, inverted or double-owner timelines. A worker reports its own [control steps](telemetry.md#tls-worker-steps) with a local monotonic timer. `*_sum_ns` sums one step across a trial. The steps overlap. Do not add the sums or subtract setup from a client's wait.
+
+- `all_waiting_ns` is the longest interval from completion of the latest send until the next observed reply with every client waiting. `group_waiting_ns` restricts it to the active group. Both include scheduling and the single Python event loop. A reply may already be queued in the kernel.
+- `other_replies_first_group` counts replies from other groups in the first wave. During a slow request, `sibling_replies_during_slow` counts neighboring replies on the same source and `resumed_siblings_during_slow` counts distinct neighbors that already answered after rollback. `commits_before_slow_reply` counts earlier commits on that source.
+- `verified_replies` includes warmups and final outstanding exchanges but excludes enrollment. `measured_replies` counts only replies observed in the window. The optional per-client file gives each socket's sample count, own RTT distribution and individual timing observations. A baseline has no pause or decision.
+
+Metrics stay enabled. Workers export at shutdown. The exiting source's reporting cost counts toward the wait for exit. After the window the supervisor returns the measured outcomes to the surviving worker and reconciles counts, expected errors, pause sums and cleanup against its export. Logging stays off in these runs. Run `bash scripts/verify-package.sh --tls` for structured logs and queue pressure.
 
 ## Results from the 0.5.0 candidate
+
+The following historical measurements used the **one-call** path before live preflight. Use the [original driver and method](https://github.com/eden-dev-inc/live-handoff/blob/bb5c842581e62a5b7a627bcf53df18ef728a7887/docs/tls-measurements.md) to reproduce those numbers. The current driver above emits additional distributions.
 
 **The new worker waits for the whole old process to exit.** At 256 connections the median server promotion took 1.673 seconds across four groups. The p99 of individual clients' worst round trips was 403 ms. The median of the longest intervals with everyone waiting was 56 ms. Steady service also has stalls. Compare the baselines before budgeting a timeout.
 

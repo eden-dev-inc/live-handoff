@@ -171,3 +171,36 @@ fn concurrent_controllers_share_one_registration() {
     );
     assert_eq!(runtime.registered_metrics_len(), 1);
 }
+
+#[cfg(feature = "tls")]
+#[test]
+fn tls_setup_and_terminal_failures_cannot_inflate_completed_pauses() {
+    use live_handoff::telemetry::TlsOutcome;
+    use live_handoff::tls::{Endpoint, Observer, Setup};
+
+    let runtime = Runtime::new(Default::default());
+    let metrics = Telemetry::register(&runtime);
+    let server = Endpoint::Server;
+    metrics.observe_setup(server, Setup::Preflight, false, Duration::from_secs(1));
+    metrics.observe_setup(server, Setup::Preflight, true, Duration::from_secs(2));
+    metrics.record_tls_outcome(server, TlsOutcome::Promoted, Duration::from_micros(61));
+    metrics.record_tls_outcome(server, TlsOutcome::Failed, Duration::from_secs(3));
+    metrics.record_tls_cleanup(server, false, Duration::from_millis(4));
+
+    let observed = snapshot(&runtime, &metrics);
+    for (step, attempts, ns, failures) in [
+        ("preflight", 2, 3_000_000_000, 1),
+        ("promote_pause", 1, 61_000, 0),
+        ("rollback_pause", 0, 0, 0),
+        ("refused_pause", 0, 0, 0),
+        ("failed_attempt", 1, 3_000_000_000, 1),
+        ("cleanup", 1, 4_000_000, 1),
+    ] {
+        let read = |field: &str| {
+            observed[&format!("live_handoff_control_{field}{{step=\"tls_server_{step}\"}}")]
+        };
+        assert_eq!(read("duration_nanoseconds_count"), attempts);
+        assert_eq!(read("duration_nanoseconds_sum"), ns);
+        assert_eq!(read("errors_total"), failures);
+    }
+}
