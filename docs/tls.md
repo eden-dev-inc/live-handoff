@@ -28,7 +28,7 @@ On Linux x86-64 use Rust 1.93 or newer, a C toolchain, CMake, Bash, Python 3.12 
 bash scripts/verify-package.sh --tls
 ```
 
-The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once and checks the build that answers each of nine one-byte requests. Both ends must complete an orderly TLS shutdown. There are six scenarios for each role.
+The [supervisor](../scripts/verify-tls.py) creates temporary test identities and launches two distinct builds of [the worker](../examples/tls.rs). For each scenario it accepts one loopback connection and closes the listener. The peer authenticates once. Six scenarios per role check the build that answers each of nine requests and require an orderly TLS shutdown. A seventh revokes permission after commit and checks that neither worker keeps serving.
 
 | Case | Expected result |
 | --- | --- |
@@ -38,6 +38,7 @@ The [supervisor](../scripts/verify-tls.py) creates temporary test identities and
 | `update` | A queues a TLS 1.3 KeyUpdate. B flushes the retained output and continues the conversation. |
 | `rollback` | A cancels after B has prepared. B never gains the socket and A answers all nine requests. |
 | `refuse` | B requires a different policy. Preparation fails and A keeps the original connection. |
+| `revoked` | B passes initial verification, then loses authorization. A has committed and exited. B refuses to activate, so the connection closes after one reply. |
 
 The deliberate hold tests ownership. Do not use this example as a downtime benchmark. Its local test authority and fixed workload are only for demonstration. The [existing measurements](latency.md) identify the separate workloads they cover.
 
@@ -89,6 +90,8 @@ These bounds apply to rustls queues. They never transfer an application heap, ru
 5. A calls `prepare` while B calls `receive` with its fresh profile, expected control DNS name and application authorization callback. B rechecks the peer and current policy before readiness and after A exits. Make the callback safe to call twice. Keep the handoff state and certificates out of logs.
 
 ## Commit and recovery
+
+The [TLS ownership proof](../verification/tls/README.md) checks the shared Rust decision that orders commit, exit and final authorization. Both roles still have to install their pending state successfully before returning an active endpoint. If a check fails after commit, the application must open a new connection and resolve any outstanding work separately.
 
 | Observation | Action |
 | --- | --- |

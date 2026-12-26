@@ -19,6 +19,7 @@ use rustix::net::sockopt::{socket_cookie, socket_peercred};
 use rustix::process::{PidfdFlags, geteuid, pidfd_open};
 use zeroize::Zeroizing;
 
+use super::activation::{Check, Decision, decide};
 use super::{Error, Grant, Role, TransferBuffer, Worker, established, state};
 use crate::client::Resumption;
 use crate::common_state::Side;
@@ -313,15 +314,41 @@ impl Channel<ClientConnection> {
         restore(&self.key.take().ok_or(Error::Invalid)?, &frame)
     }
 
-    pub(crate) fn await_commit(&mut self) -> Result<(), Error> {
+    /// Require an explicit commit, observed source exit and a fresh policy
+    /// check in that order. Preserve the error from the first failed check.
+    pub(crate) fn await_activation(
+        &mut self,
+        reauthorize: impl Fn() -> Result<(), Error>,
+    ) -> Result<(), Error> {
         require_live(&self.peer)?;
         self.tls.write_all(READY)?;
         self.tls.flush()?;
+        let mut check = Check::Commit;
+        loop {
+            let result = match check {
+                Check::Commit => self.read_commit(),
+                Check::SourceExit => self.wait_for_exit(),
+                Check::Authorization => reauthorize(),
+            };
+            check = match decide(check, result.is_ok()) {
+                Decision::Refuse => return Err(result.err().unwrap_or(Error::Invalid)),
+                Decision::WaitForExit => Check::SourceExit,
+                Decision::Reauthorize => Check::Authorization,
+                Decision::Install => return result,
+            };
+        }
+    }
+
+    fn read_commit(&mut self) -> Result<(), Error> {
         let mut decision = [0; COMMIT.len()];
         self.tls.read_exact(&mut decision)?;
         if &decision != COMMIT {
             return Err(Error::Invalid);
         }
+        Ok(())
+    }
+
+    fn wait_for_exit(&self) -> Result<(), Error> {
         let mut fds = [PollFd::new(&self.peer, PollFlags::IN)];
         let timeout =
             Timespec::try_from(remaining(self.tls.sock.deadline)?).map_err(|_| Error::Channel)?;

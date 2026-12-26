@@ -105,6 +105,9 @@ expected = {
     "docs/rollout.md", "examples/rollout.rs", "src/rollout.rs",
     "docs/deploy.md", "docs/latency.md", "docs/latency.csv",
     "src/rollout/confirmation.rs", "src/rollout/health.rs", "src/rollout/tests.rs",
+    "verification/anneal.py", "verification/tls/README.md", "verification/tls/verify.py",
+    "verification/tls/Spec.lean", "verification/tls/Proof.lean",
+    "verification/tls/request.json", "verification/tls/sources.json",
 }
 if revision:
     expected.add(".cargo_vcs_info.json")
@@ -193,6 +196,9 @@ for dep in manifest["dependencies"].values():
         raise SystemExit("All dependencies must resolve from the public registry")
 print(len(entries), "verified package files")
 PY
+
+# Check that the distributed verifier can match the separately packaged fork.
+python3 -IB "$stage/$name/verification/tls/verify.py" --fork "$stage/$fork" --check-source
 
 # Only the application and the exact unpacked releases may come from disk.
 verify_consumer() {

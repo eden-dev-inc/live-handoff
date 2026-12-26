@@ -258,9 +258,10 @@ impl Server {
             state::restore(&mut server, &grant, key, frame)
         })?;
         server.authorize(&grant, &authorize)?;
-        channel.await_commit()?;
-        server.check_socket(&grant)?;
-        server.authorize(&grant, &authorize)?;
+        channel.await_activation(|| {
+            server.check_socket(&grant)?;
+            server.authorize(&grant, &authorize)
+        })?;
         pending.activate(&mut server.stream.conn, &grant)?;
         Ok(server)
     }

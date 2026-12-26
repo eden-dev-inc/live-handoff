@@ -1,3 +1,4 @@
 /target/
 *.crate
 /.candidate/
+/verification/__pycache__/
