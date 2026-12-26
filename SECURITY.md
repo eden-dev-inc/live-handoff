@@ -16,3 +16,5 @@ In the private channel, share the full Git commit or crate version, enabled feat
 ## Scope
 
 Live Handoff supports Linux x86-64 and cooperating processes. The service launches its own trusted, compatible successor. The host chooses the executable, enforces local access policy, supervises processes and validates application state. Include the versions of both applications if a report depends on a particular pair.
+
+For [TLS handoff](docs/tls.md), include the two package versions, the enabled features, the role and the last confirmed phase. Keep certificate material, private keys, connection state and payloads out of reports. Report issues specific to this fork here. Follow [upstream reporting instructions](https://github.com/rustls/rustls/security/policy) for issues that also affect upstream rustls.

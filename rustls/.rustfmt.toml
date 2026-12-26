@@ -1,0 +1,3 @@
+# Match upstream formatting for a reproducible source comparison.
+chain_width = 40
+style_edition = "2024"

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### 0.5.0
+
+Enable the optional [`tls` feature](docs/tls.md) to hand off an enrolled TLS 1.3 server or client on Linux. Cooperating workers can transfer bounded TLS queues and a pending key update. The supervisor supplies approved worker identities, the original socket and a single decision. The [rustls fork](rustls/README.md) lives in this repository and builds only when selected by the application. Default TCP features and the ownership proof inputs are unchanged.
+
 ## Registry releases
 
 ### 0.4.4

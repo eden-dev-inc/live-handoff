@@ -14,7 +14,7 @@ To change request handlers gradually, [select a wave](rollout.md) before applyin
 
 ## 1. Preserve an established connection
 
-Use handoff for one IPv4 TCP client or a two-leg byte proxy when both builds understand exactly where to resume. End-to-end encrypted bytes can be opaque to a relay. An application that terminates TLS holds additional process-local state and must choose another policy.
+Use handoff for one IPv4 TCP client or a two-leg byte proxy when both builds understand exactly where to resume. End-to-end encrypted bytes can be opaque to a relay. An application terminating TLS can use the separate [TLS worker protocol](tls.md) if it enrolled the connection before the handshake. Otherwise, drain or recycle the connection. A raw TCP transfer cannot continue a TLS endpoint.
 
 1. Stop dispatching new work. Stop all reads and writes on this flow and join any outstanding operations. Use the exact same approved application profile on both builds.
 2. For each leg save bytes already read but unconsumed, the current outbound buffer and how many bytes the kernel accepted. Mark observed EOF and write shutdown. Each retained buffer is limited to 16 KiB. A server can use `Flow::server(stream)` when its user-space buffers are empty and both halves are open.

@@ -15,6 +15,7 @@ python3 verification/confirmation/verify.py --check-source
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo test --locked --features tls
 cargo test --locked --features telemetry
 cargo test --locked --features logging
 cargo test --locked --features shardmap
@@ -24,10 +25,10 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --all-features
 bash scripts/verify-package.sh
-cargo publish --locked --dry-run --registry crates-io
+cargo publish --workspace --locked --dry-run --registry crates-io
 ```
 
-Run `bash scripts/verify-package.sh --canary` from a clean checkout for just the two-build rollout demo. The full package check also covers transport policies and cache retention. For local comparisons, run `bash scripts/verify-package.sh --latency` and follow [the measurement guide](docs/latency.md). These commands leave the registry unchanged.
+Run `bash scripts/verify-package.sh --canary` from a clean checkout for just the two-build rollout demo. The full check also covers transport policies, cache retention and TLS. Run `bash scripts/verify-package.sh --tls` with the OpenSSL CLI for just the [TLS scenarios](docs/tls.md). Verify changes to the fork against its [source and update notes](rustls/README.md). For local comparisons, run `bash scripts/verify-package.sh --latency` and follow [the measurement guide](docs/latency.md). These commands leave the registry unchanged.
 
 The source pin check compares the confirmation decision and its Rust boundary with the reviewed inputs. It does not run Lean. If the inputs change, follow the [verification guide](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/verification/confirmation/README.md) in the Git checkout to review the statement and reproduce the proof before updating the evidence. The proof tools are separate from the library and its consumers.
 
