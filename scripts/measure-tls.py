@@ -85,6 +85,8 @@ class Peer:
         self.samples = array("Q")
         self.phases = {}
         self.closing = False
+        self.pending = b""
+        self.read_waits = 0
 
     def send(self):
         self.sequence += 1
@@ -95,16 +97,16 @@ class Peer:
         return self.group.sent
 
     def reply(self, measuring):
-        data = self.stream.recv(9)
-        while 0 < len(data) < 9:
-            tail = self.stream.recv(9 - len(data))
-            if not tail:
+        # Readability may indicate only a TLS control record. Preserve any
+        # partial frame across readiness events and retain the original timer.
+        while len(self.pending) < 9:
+            chunk = self.stream.recv(9 - len(self.pending))
+            if not chunk:
                 raise EOFError("short application reply")
-            data += tail
+            self.pending += chunk
         end = now()
-        if len(data) != 9:
-            raise EOFError("lost established connection")
-        sequence, build = struct.unpack("!QB", data)
+        sequence, build = struct.unpack("!QB", self.pending)
+        self.pending = b""
         if sequence < self.sequence:
             raise DuplicateReply("duplicate reply")
         if sequence > self.sequence:
@@ -295,6 +297,9 @@ def drive(selector, groups, targets, row):
     active = 0
     durations = []
     for peer in peers:
+        # There is only one small write outstanding per socket. A failed
+        # send aborts this trial. Never retry a possibly partial request.
+        peer.stream.setblocking(False)
         selector.register(peer.stream, selectors.EVENT_READ, peer)
         sent = peer.send()
     start = end = longest = other = 0
@@ -312,14 +317,28 @@ def drive(selector, groups, targets, row):
                 raise TimeoutError(f"{stalled} unresponsive clients")
         for key, _ in events:
             peer = key.data
-            if peer.closing:
-                selector.unregister(peer.stream)
-                # unwrap requires close_notify and rejects extra application data.
-                peer.stream.unwrap().close()
-                open_peers -= 1
-                continue
             measuring = bool(start and not end)
-            stamp = peer.reply(measuring)
+            try:
+                if peer.closing:
+                    # Require close_notify and reject extra application data.
+                    raw = peer.stream.unwrap()
+                    selector.unregister(key.fd)
+                    raw.close()
+                    open_peers -= 1
+                    continue
+                stamp = peer.reply(measuring)
+            except (ssl.SSLWantReadError, ssl.SSLWantWriteError) as exc:
+                # A KeyUpdate can wake the driver before the next reply.
+                # Let other peers progress instead of waiting on this one.
+                interest = (selectors.EVENT_READ if isinstance(exc, ssl.SSLWantReadError)
+                            else selectors.EVENT_WRITE)
+                if key.events != interest:
+                    selector.modify(peer.stream, interest, peer)
+                if not peer.closing:
+                    peer.read_waits += 1
+                continue
+            if key.events != selectors.EVENT_READ:
+                selector.modify(peer.stream, selectors.EVENT_READ, peer)
             if measuring:
                 group = groups[active]
                 longest = max(longest, stamp - max(sent, start))
@@ -355,6 +374,7 @@ def drive(selector, groups, targets, row):
         raise RuntimeError("incomplete measurement window")
     row.update(
         window_ns=end - start, all_waiting_ns=longest,
+        read_waits=sum(p.read_waits for p in peers),
         group_waiting_ns=max(g.silence for g in groups),
         other_replies_first_group=other,
         measured_replies=sum(len(p.samples) for p in peers),
