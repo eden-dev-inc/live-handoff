@@ -52,6 +52,7 @@ sha256sum "$package" "$archive"
 stat -c '%s bytes' "$package" "$archive"
 
 python3 - "$package" "$stage" "$name" "$revision" "$archive" "$fork" <<'PY'
+import hashlib
 import json
 import pathlib
 import sys
@@ -77,6 +78,12 @@ if revision:
 for path in files - {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json"}:
     if (tls / path).read_bytes() != (pathlib.Path("rustls") / path).read_bytes():
         raise SystemExit(f"Unexpected TLS package content in {path}")
+digest = hashlib.sha256()
+for path in sorted(f for f in files if f.startswith("src/")) + ["build.rs"]:
+    checksum = hashlib.sha256((tls / path).read_bytes()).hexdigest()
+    digest.update(f"{checksum}  {path}\n".encode())
+if f"# {digest.hexdigest()}" not in (tls / "README.md").read_text().splitlines():
+    raise SystemExit("TLS source digest differs from the published comparison")
 fork_manifest = tomllib.loads((tls / "Cargo.toml").read_text())
 fork_pkg = fork_manifest["package"]
 if (fork_pkg["name"] != "live-handoff-rustls" or fork_pkg["license"] != "Apache-2.0 OR ISC OR MIT"
