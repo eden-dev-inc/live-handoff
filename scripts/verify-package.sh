@@ -103,7 +103,7 @@ expected = {
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
     "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
-    "docs/tls-measurements.md",
+    "docs/tls-measurements.md", "docs/tls-trials.jsonl", "docs/tcp-trials.csv",
     "src/tls.rs", "docs/tls.md", "examples/tls.rs", "scripts/verify-tls.py",
     "src/lib.rs", "src/gate.rs", "src/upgrade.rs", "src/wire.rs", "src/flow.rs",
     "examples/server.rs", "examples/proxy.rs", "examples/common/mod.rs",

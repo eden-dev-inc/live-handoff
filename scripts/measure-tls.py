@@ -234,6 +234,7 @@ def drive(selector, groups, targets, row):
             stalled = sum(check - key.data.start > 30_000_000_000
                           for key in selector.get_map().values())
             if stalled:
+                row["timeouts"] = stalled
                 raise TimeoutError(f"{stalled} unresponsive clients")
         for key, _ in events:
             peer = key.data
@@ -335,9 +336,9 @@ def trial(builds, role, count, mode, trial_id, size, per_client, targets=None):
             # Incomplete runs never contribute zeros to a successful sample.
             row.update(status="incomplete", failure=type(exc).__name__,
                        enrolled=sum(len(g.members) for g in groups))
-            if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
-                row["timeouts"] = 1
-            elif isinstance(exc, DuplicateReply):
+            # Only the selector can count stalled clients. A subprocess or
+            # control-socket timeout gives no such count.
+            if isinstance(exc, DuplicateReply):
                 row["duplicates"] = 1
             elif isinstance(exc, MissingReply):
                 row["missing"] = 1
