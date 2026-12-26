@@ -47,7 +47,7 @@ cargo tree --locked --depth 1
 
 A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.5.0` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
 
-For [verified candidate archives](#reproduce-a-candidate), extract both packages side by side. Until the fork is on crates.io, a consuming workspace needs the following override for the extracted packages. Use the source checkout above for a one-line installation.
+For [verified candidate archives](#reproduce-a-candidate), extract both packages next to your application as `../live-handoff-0.5.0` and `../live-handoff-rustls-0.1.0`. Until the fork is on crates.io, a consuming workspace needs the following override for the extracted packages. Use the source checkout above for a one-line installation.
 
 ```toml
 [dependencies]
