@@ -103,11 +103,11 @@ expected = {
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
     "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
-    "docs/tls-measurements.md", "docs/tls-trials.jsonl", "docs/tcp-trials.csv",
+    "docs/tls-measurements.md", "docs/tls-trials.jsonl", "docs/tls-live-trials.jsonl", "docs/tcp-trials.csv",
     "src/tls.rs", "docs/tls.md", "examples/tls.rs", "scripts/verify-tls.py",
     "src/lib.rs", "src/gate.rs", "src/upgrade.rs", "src/wire.rs", "src/flow.rs",
     "examples/server.rs", "examples/proxy.rs", "examples/common/mod.rs",
-    "examples/policies.rs", "examples/measure.rs", "tests/upgrade.rs",
+    "examples/policies.rs", "examples/measure.rs", "tests/upgrade.rs", "tests/tls_traffic.py",
     "scripts/verify-package.sh", "scripts/verify-telemetry.py",
     "examples/common/host.rs", "docs/telemetry.md", "tests/telemetry.rs",
     "src/observe.rs", "src/telemetry.rs", "src/telemetry/logging.rs",
@@ -347,6 +347,7 @@ EOF
     )
 done
 if [[ "$scope" == full || "$scope" == tls ]]; then
+    timeout 60s python3 -IB "$name/tests/tls_traffic.py"
     for profile in plain telemetry logging pressure; do
         binary=$profile
         if [[ "$binary" == pressure ]]; then binary=logging; fi

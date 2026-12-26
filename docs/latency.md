@@ -23,7 +23,7 @@ The [sample data](latency.csv) was collected on 24 December 2026 with the 0.3.1 
 
 ## TCP comparison for 0.5.0
 
-On 26 December 2026 we ran [11 trials](tcp-trials.csv) of the two-build canary and one-socket echo at the [same revision](https://github.com/eden-dev-inc/live-handoff/commit/b947c374b86dbba256c770dd875f29d2c8a990d6) as the [TLS experiment](tls-measurements.md#inputs-and-data). This TCP run used two reserved physical cores on the same host and a 2,700 MiB memory cap. Each canary returned all seven expected replies exactly once. The measurements below use **microseconds**. Each range covers the 11 reported values for that field.
+On 26 December 2026 we ran [11 trials](tcp-trials.csv) of the two-build canary and one-socket echo at the [same revision](https://github.com/eden-dev-inc/live-handoff/commit/b947c374b86dbba256c770dd875f29d2c8a990d6) as the [earlier TLS experiment](https://github.com/eden-dev-inc/live-handoff/blob/bb5c842581e62a5b7a627bcf53df18ef728a7887/docs/tls-measurements.md#inputs-and-data). This TCP run used two reserved physical cores on the same host and a 2,700 MiB memory cap. Each canary returned all seven expected replies exactly once. The measurements below use **microseconds**. Each range covers the 11 reported values for that field.
 
 | Interval | Median µs | Range µs |
 | --- | ---: | ---: |

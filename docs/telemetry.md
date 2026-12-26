@@ -130,6 +130,20 @@ Use `live_handoff_control_duration_nanoseconds_bucket{step="tls_server_promote_p
 
 For example, a failed `tls_client_reauthorize` increments `live_handoff_control_errors_total{step="tls_client_reauthorize"}` without recording an activation. Never reopen a committed source based on a metric. An exit wait can overlap another socket's preparation. Compare the pause with the [observed client wait](tls-measurements.md).
 
+To estimate pause p99 in milliseconds, keep the role and outcome separate. Scope the selector to the service and rollout you are observing.
+
+```promql
+histogram_quantile(0.99,
+  sum by (step, le) (
+    rate(live_handoff_control_duration_nanoseconds_bucket{
+      step=~"tls_(server|client)_(promote_pause|rollback_pause|refused_pause)"
+    }[5m])
+  )
+) / 1e6
+```
+
+This query interpolates within histogram buckets. The [traffic example](tls-measurements.md#interpret-the-samples) uses exact samples by nearest rank. Check sample counts alongside the estimate. No observations can mean no cutovers or a failure before service returned. Monitor `failed_attempt` and the setup errors separately.
+
 ## Read a canary and rollback
 
 Each family below starts with `live_handoff_`. Counters are cumulative. Use interval changes during the rollout. A read can overlap a completion, so compare exact totals after work settles. Admission and recovery always use controller state and the service's ownership protocol.

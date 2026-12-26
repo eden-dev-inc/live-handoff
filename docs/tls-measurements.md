@@ -4,7 +4,7 @@ An upgrade can take seconds while requests keep flowing. Measure **request laten
 
 A committed TLS endpoint still needs its source process to exit. The [split API](tls.md#authenticate-while-serving) lets A wait for slow exchanges while continuing to serve its neighbors. Different workers can exit independently. A service that needs reversible per-request switching can [route requests](rollout.md) without moving the TLS owner.
 
-[Read the results](#results-from-the-050-candidate) · [Earlier trial data](tls-trials.jsonl) · [Compare plain TCP](latency.md#tcp-comparison-for-050)
+[Read the results](#results-from-the-050-candidate) · [Download the trials](tls-live-trials.jsonl) · [Earlier trial data](tls-trials.jsonl) · [Compare plain TCP](latency.md#tcp-comparison-for-050)
 
 ## Reproduce the run
 
@@ -61,103 +61,151 @@ The driver and both workers use the same Linux `CLOCK_MONOTONIC` in one time nam
 
 - `all_waiting_ns` is the longest interval from completion of the latest send until the next observed reply with every client waiting. `group_waiting_ns` restricts it to the active group. Both include scheduling and the single Python event loop. A reply may already be queued in the kernel.
 - `other_replies_first_group` counts replies from other groups in the first wave. During a slow request, `sibling_replies_during_slow` counts neighboring replies on the same source and `resumed_siblings_during_slow` counts distinct neighbors that already answered after rollback. `commits_before_slow_reply` counts earlier commits on that source.
-- `read_waits` counts nonblocking reads that needed more socket activity before the full application reply was available, including warmups and final outstanding replies. TLS control traffic alone can wake a reader. The driver keeps the partial frame and original send timestamp while serving other peers. It never resends an application request. A blocked or failed send aborts the run.
+- `read_waits` counts nonblocking reads that needed more socket activity before the full application reply was available, including warmups and final outstanding replies. TLS control traffic alone can wake a reader. The driver keeps the partial frame and original send timestamp while serving other peers. The [partial-reply test](../tests/tls_traffic.py) withholds a reply fragment until another peer progresses and checks that the original timer survives. It never resends an application request. A blocked or failed send aborts the run.
 - `verified_replies` includes warmups and final outstanding exchanges but excludes enrollment. `measured_replies` counts only replies observed in the window. The optional per-client file gives each socket's sample count, own RTT distribution and individual timing observations. A baseline has no pause or decision.
 
 Metrics stay enabled. Workers export at shutdown. The exiting source's reporting cost counts toward the wait for exit. After the window the supervisor returns the measured outcomes to the surviving worker and reconciles counts, expected errors, pause sums and cleanup against its export. Logging stays off in these runs. Run `bash scripts/verify-package.sh --tls` for structured logs and queue pressure.
 
 ## Results from the 0.5.0 candidate
 
-The following historical measurements used the **one-call** path before live preflight. Use the [original driver and method](https://github.com/eden-dev-inc/live-handoff/blob/bb5c842581e62a5b7a627bcf53df18ef728a7887/docs/tls-measurements.md) to reproduce those numbers. The current driver above emits additional distributions.
+With one inbound connection the median of the longest promotion requests fell from **50.236 ms to 1.197 ms**. A kept serving during setup. At 256 inbound connections the p99 of each socket's longest wait fell from **403.276 ms to 135.293 ms**. For those promotions, the per-socket pause p99 was **14.318 ms** and the pooled request p99 was **90.470 ms**.
 
-**The new worker waits for the whole old process to exit.** At 256 connections the median server promotion took 1.673 seconds across four groups. The p99 of individual clients' worst round trips was 403 ms. The median of the longest intervals with everyone waiting was 56 ms. Steady service also has stalls. Compare the baselines before budgeting a timeout.
+At 4,096 inbound connections, rollback pause p99 was **2.086 ms**. The p99 of each socket's longest wait was **509.999 ms**, down from **2,737.843 ms** in the earlier experiment. Even steady service had a **134.294 ms** pooled request p99. The separate promotion trial took **48.016 seconds** across 64 groups. Its pause p99 was **14.882 ms**, including a required wait for the old process to exit.
 
-Across both roles, 44 trials used 29,714 connections in total, including the two slow probes. The driver checked 21,807,763 numbered replies, of which 21,540,337 completed inside the measurement windows. There were **zero timeouts, reconnects, missing replies or duplicate replies**. Every original socket closed cleanly.
+Use pauses to diagnose the handoff and request times to set deadlines. With 64 sockets per worker, promotion p99 exceeded 10 ms at 256 and 4,096 connections in both roles. See the [smaller groups](#choosing-a-worker-group-size) for the tradeoff at 256 connections.
 
-All times below are in **milliseconds**. The one-connection and 256-connection cases each use three trials per role and action, with one separate slow probe per role at 256. For each trial, take each connection's longest round trip, then find the listed percentiles across connections. At one connection those percentiles coincide. **All waiting** is the longest observed interval with all requests outstanding. **Window** covers all groups. For repeated trials each timing column shows the median of the three trial statistics, except **Peak**, which is the largest individual RTT across all trials. **Replies** sums in-window replies across the runs in that row. The steady run follows the duration of the preceding promotion.
+The driver verified **11,418,592 replies across 68 completed trials** on the original loopback sockets. It saw no timeouts, missing replies, duplicates or reconnects. The 46 default trials accounted for 9,617,261 verified replies, including 9,331,292 in the measurement windows, across 30,226 connections opened in successive trials. The [smaller groups](#choosing-a-worker-group-size) accounted for the other 22 trials.
 
-### One connection
+An earlier driver blocked on a read during promotion. The 8- and 256-connection attempts stopped incomplete. We changed the driver to yield on partial TLS reads and repeated the comparison from scratch.
 
-| Role | Run | Replies | Worst RTT | Peak | All waiting | Window |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| server | Steady | 3,415 | 0.071 | 0.096 | 0.054 | 50.641 |
-| server | Promote | 12 | 50.236 | 52.874 | 50.210 | 50.601 |
-| server | Roll back | 12 | 47.125 | 48.779 | 47.094 | 47.445 |
-| client | Steady | 3,083 | 0.155 | 0.312 | 0.072 | 48.329 |
-| client | Promote | 12 | 47.962 | 48.194 | 47.931 | 48.292 |
-| client | Roll back | 12 | 47.631 | 47.655 | 47.600 | 47.937 |
+### One connection in detail
 
-The timing mode has no 50 ms hold. At one connection the source spent most of the pause in preparation, even for a rollback. There is no other client to serve while this happens.
+In server promotion trial 2, A completed **786 replies** on the same socket during authentication. The pause through registration was **1.146 ms**. Times below share a start at A's preflight and come from consecutive boundaries for this one socket.
 
-### 256 connections
+| Event | Elapsed ms | Who can serve |
+| --- | ---: | --- |
+| Control setup begins | 0.000 | A |
+| Preflight completes | 49.257 | A |
+| A parks the endpoint | 49.489 | Neither |
+| A completes its commit signal | 49.654 | Neither |
+| B is registered for dispatch | 50.636 | B |
 
-| Role | Run | Replies | p50 | p95 | p99 | Peak | All waiting | Window |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| server | Steady | 195,004 | 7.952 | 8.134 | 8.161 | 8.299 | 0.217 | 1673.343 |
-| server | Promote | 91,654 | 280.309 | 376.332 | 403.276 | 409.114 | 56.051 | 1673.244 |
-| server | Roll back | 95,216 | 284.146 | 376.456 | 386.864 | 409.026 | 31.052 | 1643.741 |
-| client | Steady | 199,070 | 13.890 | 16.384 | 18.021 | 35.329 | 0.487 | 1692.212 |
-| client | Promote | 94,736 | 285.964 | 378.870 | 399.959 | 417.713 | 21.026 | 1692.163 |
-| client | Roll back | 85,660 | 284.888 | 379.369 | 393.051 | 403.403 | 40.048 | 1638.170 |
+B spent 0.801 ms waiting for source exit inside that pause. The first request answered by B took 1.236 ms from send to reply. A request can begin before parking or after it, and the peer still needs to read the reply after B resumes.
 
-The four independent worker pairs serve 64 connections each. Only the active group shares its source exit condition. In the first wave of each normal server promotion, the other three groups returned at least 6,933 replies.
+### Request latency
 
-On the server, the rollback call took 0.017 ms per prepared endpoint on average in the median trial. The median RTT of the first request answered after rollback was 10.521 ms. The p99 of each connection's worst RTT reached 386.864 ms. The example answers one request on each recovered socket, then moves on to the next socket in that lane. Even a client that gets its first reply quickly can wait for all lanes to finish before its next reply.
+All timings below use **milliseconds**. Each role and action ran three times at 1 and 256 connections and once at 4,096. Timing columns use the median of the trial statistics for repeated runs. **Peak** is the largest individual sample across those trials. Reply counts are totals. The slow probes are separate.
+
+**Pooled** columns use every measured request in a trial. **Worst/socket p99** takes the maximum per socket first, then finds the p99 across those maxima. **Previous** is that same worst/socket statistic in the [earlier trials](tls-trials.jsonl) with one-call preparation. That driver did not report a pooled p99. At one connection the worst/socket statistic is simply its longest wait.
+
+| Sockets | Role | Action | Replies | Pooled p50 | Pooled p95 | Pooled p99 | Peak | Worst/socket p99 | Previous |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | server | Steady | 2,615 | 0.055 | 0.066 | 0.079 | 0.097 | 0.092 | 0.071 |
+| 1 | server | Promote | 2,433 | 0.058 | 0.069 | 0.085 | 1.236 | 1.197 | 50.236 |
+| 1 | server | Roll back | 2,455 | 0.058 | 0.066 | 0.084 | 0.248 | 0.227 | 47.125 |
+| 1 | client | Steady | 2,765 | 0.055 | 0.064 | 0.075 | 0.090 | 0.089 | 0.155 |
+| 1 | client | Promote | 2,480 | 0.058 | 0.071 | 0.082 | 1.476 | 1.238 | 47.962 |
+| 1 | client | Roll back | 2,443 | 0.057 | 0.065 | 0.076 | 0.247 | 0.229 | 47.631 |
+| 256 | server | Steady | 182,228 | 7.559 | 14.744 | 16.281 | 24.157 | 23.543 | 8.161 |
+| 256 | server | Promote | 94,960 | 12.175 | 37.829 | 90.470 | 163.963 | 135.293 | 403.276 |
+| 256 | server | Roll back | 99,061 | 10.609 | 34.812 | 72.822 | 196.092 | 126.499 | 386.864 |
+| 256 | client | Steady | 182,160 | 7.806 | 15.433 | 17.169 | 24.923 | 24.319 | 18.021 |
+| 256 | client | Promote | 97,882 | 11.755 | 33.693 | 87.659 | 169.855 | 164.394 | 399.959 |
+| 256 | client | Roll back | 103,891 | 11.104 | 43.935 | 81.417 | 199.482 | 138.948 | 393.051 |
+| 4,096 | server | Steady | 1,747,280 | 112.577 | 121.113 | 134.294 | 246.351 | 246.328 | 138.206 |
+| 4,096 | server | Promote | 1,241,179 | 127.148 | 282.725 | 321.589 | 574.250 | 492.983 | 515.248 |
+| 4,096 | server | Roll back | 1,234,338 | 126.273 | 285.261 | 325.184 | 575.292 | 509.999 | 2737.843 |
+| 4,096 | client | Steady | 1,736,458 | 114.265 | 122.100 | 127.669 | 138.788 | 138.739 | 149.928 |
+| 4,096 | client | Promote | 1,220,373 | 128.035 | 294.060 | 329.980 | 595.483 | 484.038 | 507.753 |
+| 4,096 | client | Roll back | 1,213,105 | 128.487 | 294.893 | 328.788 | 569.630 | 532.089 | 2773.064 |
+
+### Pause per socket
+
+**Setup** is the median preflight. **Pause** starts only when A stops serving the selected socket. **Exit** is B's p99 wait for the old process. **Window** covers all sequential groups, including setup and the two replies required from each selected owner. These distributions have different populations and need not add up.
+
+| Sockets | Role | Action | Setup p50 | Pause p50 | Pause p95 | Pause p99 | Peak pause | Exit p99 | Window |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | server | Promote | 49.257 | 1.109 | 1.109 | 1.109 | 1.146 | 0.772 | 51.088 |
+| 1 | server | Roll back | 49.232 | 0.179 | 0.179 | 0.179 | 0.189 | — | 50.010 |
+| 1 | client | Promote | 50.706 | 1.151 | 1.151 | 1.151 | 1.214 | 0.789 | 52.507 |
+| 1 | client | Roll back | 49.163 | 0.181 | 0.181 | 0.181 | 0.192 | — | 49.950 |
+| 256 | server | Promote | 10.145 | 9.276 | 13.645 | 14.318 | 15.142 | 13.076 | 1924.938 |
+| 256 | server | Roll back | 10.050 | 0.400 | 1.483 | 2.709 | 3.865 | — | 1932.580 |
+| 256 | client | Promote | 10.261 | 9.510 | 14.539 | 16.031 | 17.569 | 13.012 | 2003.243 |
+| 256 | client | Roll back | 10.081 | 0.393 | 1.605 | 2.381 | 3.787 | — | 1929.754 |
+| 4,096 | server | Promote | 13.845 | 8.998 | 13.168 | 14.882 | 17.906 | 12.223 | 48016.435 |
+| 4,096 | server | Roll back | 13.906 | 0.395 | 1.273 | 2.086 | 3.397 | — | 48267.751 |
+| 4,096 | client | Promote | 13.953 | 9.034 | 12.736 | 14.141 | 16.679 | 12.674 | 48442.696 |
+| 4,096 | client | Roll back | 13.770 | 0.403 | 1.284 | 2.518 | 7.956 | — | 47928.867 |
+
+At 4,096 connections, **1,411 inbound** and **1,417 outbound** sockets paused for at least 10 ms during promotion. Every rollback pause was under 10 ms. In all four runs, every socket's first post-decision request still took at least 10 ms. Only the aggregate trial rows are included here. To repeat this count with `--per-client`, group the records by role and action, then count `pause_ns` and `first_after_rtt_ns` values of at least 10,000,000 separately.
+
+### Traffic during the transition
+
+**Active** counts sockets with at least one reply observed during their own preflight, summed across trials. **Live replies** counts those replies. A socket can stay eligible to serve without completing a request during a short preflight. **First RTT** is the p99 of the first requests answered after the decision. **All waiting** includes scheduling on the peer. **Cleanup** is the p99 across retired processes.
+
+| Sockets | Role | Action | Active / attempts | Live replies | First RTT | All waiting | Cleanup |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | server | Promote | 3 / 3 | 2,413 | 1.197 | 1.176 | 0.031 |
+| 1 | server | Roll back | 3 / 3 | 2,435 | 0.227 | 0.208 | 1.101 |
+| 1 | client | Promote | 3 / 3 | 2,460 | 1.238 | 1.220 | 0.032 |
+| 1 | client | Roll back | 3 / 3 | 2,422 | 0.229 | 0.211 | 1.099 |
+| 256 | server | Promote | 572 / 768 | 1,163 | 34.581 | 45.028 | 0.051 |
+| 256 | server | Roll back | 561 / 768 | 1,135 | 17.052 | 23.035 | 0.321 |
+| 256 | client | Promote | 602 / 768 | 1,209 | 35.297 | 25.283 | 0.306 |
+| 256 | client | Roll back | 575 / 768 | 1,205 | 17.667 | 44.060 | 0.052 |
+| 4,096 | server | Promote | 342 / 4,096 | 343 | 122.939 | 92.436 | 0.956 |
+| 4,096 | server | Roll back | 323 / 4,096 | 323 | 286.973 | 68.975 | 1.299 |
+| 4,096 | client | Promote | 325 / 4,096 | 326 | 231.734 | 106.109 | 1.119 |
+| 4,096 | client | Roll back | 309 / 4,096 | 309 | 311.680 | 96.364 | 1.450 |
 
 ### One slow exchange
 
-Delaying the last connection's reply by 250 ms left 63 earlier commits waiting for the same source to exit, in both roles. **Ordinary** and **Delayed** measure the median time from the first group command to the first B reply on the 63 other connections in that process. The ordinary column summarizes three promotions. The delayed column, the longest receiver exit wait in that run and replies from other groups in its first wave come from one probe per role.
+One of 64 connections in the first worker held its final request open for 250 ms at a total load of 256. In the [earlier promotion probe](https://github.com/eden-dev-inc/live-handoff/blob/bb5c842581e62a5b7a627bcf53df18ef728a7887/docs/tls-measurements.md#one-slow-exchange), 63 commits waited behind that request in both roles. Here the neighbors keep serving on A before promotion. During rollback, **Resumed** counts neighbors that answered again after their own rollback before the delayed request completed. **First reply** is the median time from the first group command to the neighbors' first post-decision replies. The p99 pause covers all sockets in the trial.
 
-| Role | Early commits | Ordinary | Delayed | Max exit wait | Other replies |
+| Role | Action | Neighbor replies during delay | Resumed / 63 | Earlier commits | First reply | Pause p99 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| server | Promote | 2,287 | 0 | 0 | 759.284 | 14.374 |
+| server | Roll back | 2,330 | 63 | — | 498.207 | 3.095 |
+| client | Promote | 2,268 | 0 | 0 | 755.090 | 13.701 |
+| client | Roll back | 2,205 | 63 | — | 442.901 | 2.703 |
+
+A slow request can delay the **decision** for a process without stopping service on its other sockets. After any irreversible commit the receiver still requires that process to exit. Size the group for the longest acceptable wait and plan how to handle an endpoint that cannot reach a boundary.
+
+### Choosing a worker group size
+
+At 256 connections we repeated the comparison with **16 sockets per worker**. This changes the number of source and successor pairs from 4 to 16. Fewer sockets share an exit, and the supervisor runs more groups in sequence.
+
+For this workload, start with **16 sockets per worker** if the aim is to keep the p99 pause below 10 ms. All six promotion trials at that size met that target. The longest outbound promotion pause was 12.446 ms, so use a stricter check if every connection has a deadline. The inbound median promotion window grew from 1.925 s to 2.674 s. Pooled request p99 fell from 90.470 ms to 28.561 ms. The service and the peer still share the same two physical cores. Check the steady runs too, since their tails also changed.
+
+Each cell compares **64 / 16 sockets per worker** in milliseconds. Values are medians of three trials. Both steady runs followed the corresponding promotion schedule. Slow probes are separate.
+
+| Role | Action | Pause p99 | Pooled request p99 | Worst/socket p99 | Window |
 | --- | --- | ---: | ---: | ---: | ---: |
-| server | 63 | 405.811 | 615.489 | 461.468 | 15,059 |
-| client | 63 | 412.704 | 607.367 | 407.148 | 15,523 |
+| server | Steady | — | 16.281 / 13.095 | 23.543 / 21.052 | 1925.041 / 2674.460 |
+| server | Promote | 14.318 / 5.614 | 90.470 / 28.561 | 135.293 / 47.524 | 1924.938 / 2674.236 |
+| server | Roll back | 2.709 / 1.590 | 72.822 / 31.637 | 126.499 / 52.373 | 1932.580 / 2634.071 |
+| client | Steady | — | 17.169 / 13.510 | 24.319 / 31.861 | 2003.297 / 2718.090 |
+| client | Promote | 16.031 / 5.109 | 87.659 / 31.178 | 164.394 / 53.392 | 2003.243 / 2717.782 |
+| client | Roll back | 2.381 / 1.162 | 81.417 / 35.081 | 138.948 / 57.115 | 1929.754 / 2699.565 |
 
-A separate worker limits the number of connections sharing this wait. Moving a customer first within one shared process cannot make its committed connection independently available on B. For a canary where A must keep serving the remaining connections, use [request routing](rollout.md) or plan separate source processes before the deployment.
+The smaller-group run added **22 trials** including four slow probes. It covered 5,632 connections and 1,801,331 verified replies, with 1,745,100 in the measurement windows. It observed no timeouts, missing replies, duplicates or reconnects. To repeat it, use `--connections 256 --group-size 16 --trials 3` with a fresh output path.
 
-### 4,096 connections
-
-| Role | Run | Replies | p50 | p95 | p99 | Peak | All waiting | Window |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| server | Steady | 1,997,664 | 137.631 | 138.039 | 138.206 | 138.278 | 12.887 | 56323.391 |
-| server | Promote | 1,563,722 | 332.798 | 420.900 | 515.248 | 532.025 | 69.049 | 56322.643 |
-| server | Roll back | 6,760,273 | 2021.223 | 2627.334 | 2737.843 | 2885.306 | 79.057 | 203089.766 |
-| client | Steady | 1,994,200 | 144.016 | 149.865 | 149.928 | 149.940 | 12.363 | 56746.529 |
-| client | Promote | 1,531,815 | 336.877 | 438.841 | 507.753 | 558.173 | 70.844 | 56743.002 |
-| client | Roll back | 6,841,313 | 2059.928 | 2671.823 | 2773.064 | 2920.766 | 71.479 | 207548.487 |
-
-There was one trial per role and action, with 64 sequential groups. Even the steady baseline has substantial tail latency. These timings include the driver and a round-robin application sharing two physical cores. The full deployment window includes many replies from other groups. These results describe one loopback setup and do not establish a production downtime bound.
-
-The 4,096-connection server rollback is the clearest example of a long wait. Its p99 of worst RTTs reached **2,737.843 ms**. The pre-commit rollback call averaged 0.018 ms per socket. In this example each of the four source threads handles 16 sockets in turn. After recovering a socket it waits for the next request and sends one reply before moving on. Normal service on those sockets resumes only once all four threads finish. The p99 of the first marked request RTT was 234.782 ms. Later requests and the wait to enter a lane also matter.
-
-If your service has a tight deadline, measure how soon each rolled-back socket rejoins normal service. Test with the actual request rate and scheduler. A successful ownership check alone says nothing about that deadline.
-
-### Where promotion time went
-
-Each step is the mean time per endpoint in one promotion, summarized by the median across repeated trials. The last column uses the longest exit wait in each trial. Source preparation overlaps the receiver's staging work. A receiver can start staging while its source thread is still working on another connection. Adding the columns would count concurrent work more than once.
-
-| Role | Sockets | Prepare | Commit | Stage | Await commit | Wait for exit | Recheck | Activate | Max exit wait |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| server | 1 | 49.002 | 0.009 | 48.999 | 0.041 | 0.738 | 0.073 | 0.007 | 0.738 |
-| server | 256 | 21.814 | 0.009 | 273.777 | 2.654 | 108.702 | 0.093 | 0.007 | 291.448 |
-| server | 4,096 | 13.607 | 0.012 | 367.486 | 1.935 | 118.203 | 0.093 | 0.007 | 286.094 |
-| client | 1 | 47.035 | 0.007 | 47.037 | 0.031 | 0.661 | 0.064 | 0.004 | 0.661 |
-| client | 256 | 21.871 | 0.010 | 276.894 | 2.752 | 106.085 | 0.095 | 0.007 | 307.958 |
-| client | 4,096 | 13.506 | 0.016 | 372.798 | 1.816 | 117.862 | 0.096 | 0.007 | 254.859 |
-
-The short commit and activate calls do not represent the whole pause. With many connections, separately examine queueing before each source offer and the shared wait after commit. See the [step definitions](telemetry.md#tls-worker-steps) to instrument your own service.
+We tested the smaller groups at 256 connections only. At 4,096 connections the same layout would require 256 process pairs, exceeding this test's task budget before starting any transfer threads.
 
 ### Inputs and data
 
-The [trial data](tls-trials.jsonl) lists the application digests and every run in order. A line with `worker_sha256` identifies builds A and B for the following trials. The first pair covers 1 and 256 connections and the second covers 4,096. Each invocation built fresh binaries from the same [source revision](https://github.com/eden-dev-inc/live-handoff/commit/b947c374b86dbba256c770dd875f29d2c8a990d6).
+The [JSON lines](tls-live-trials.jsonl) preserve each run from the [measured source](https://github.com/eden-dev-inc/live-handoff/commit/83cec5159b2d991fd4a39dba2dce2ee354a17710). Each metadata line identifies two freshly built applications. The first pair covers 1 and 256 connections, the second covers 4,096 and the third covers the smaller groups at 256. The [earlier method and results](https://github.com/eden-dev-inc/live-handoff/blob/bb5c842581e62a5b7a627bcf53df18ef728a7887/docs/tls-measurements.md) remain available alongside their [original dataset](tls-trials.jsonl).
 
-Collected on 26 December 2026 using Linux 6.8 x86-64, AMD Ryzen 9 3950X, two reserved physical cores with four hardware threads, a four-CPU quota, a 4,800 MiB memory cap and a 256-task limit. Other jobs used separate cores. The driver had a descriptor limit of 1,024 in the repeated run and 4,544 in the scale run. Rust 1.93.0 release builds used rustix 1.1.7, aws-lc-rs 1.20.0 and fast-telemetry 0.11.0. The peer used Python 3.12.3 and OpenSSL 3.0.13.
+Collected on 26 December 2026 on Linux 6.8 x86-64 with an AMD Ryzen 9 3950X. Each run used two reserved physical cores with four hardware threads, a four-CPU quota, a 4,800 MiB memory cap and a 256-task limit. Other jobs ran on separate cores. The driver used a descriptor limit of 1,024 in both repeated runs and 4,544 at scale. The external applications used Rust 1.93.0 release builds with rustix 1.1.7, aws-lc-rs 1.20.0 and fast-telemetry 0.11.0. The peer used Python 3.12.3 and OpenSSL 3.0.13.
 
-These SHA-256 digests identify the measured packages. The final documentation and a correction to reporting on failed trials came later. The worker code and successful trial paths are unchanged.
+The following SHA-256 digests identify the packages used to build the measured applications. We added the results, documentation and a packaged partial-reply regression test afterward. The library, example worker and measurement driver are unchanged.
 
 | Archive | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `live-handoff-0.5.0.crate` | 165,128 | `62e4038556bef70f3f32426ad86826b82ed82816dbf9b1a66d734b1228097166` |
-| `live-handoff-rustls-0.1.2.crate` | 406,862 | `a64eb81ee20b2d96fef694b36b3f1ae97e66852d64c5569a23515e3891b08de4` |
+| `live-handoff-0.5.0.crate` | 191,707 | `16af7d599a2c4199b18da73be712b6f3dd955a0cbe33bf0e28ceebb3f6b074cc` |
+| `live-handoff-rustls-0.1.3.crate` | 408,500 | `8b85c6ff33dcf4eb042f4fbeac9ae73d561389ffb123e06e04979200f1f01c13` |
 
-See [the TCP results](latency.md#tcp-comparison-for-050) for the canary decision and the separate TCP replacement.
+A single Python event loop drives all peers. There is at most one outstanding request per peer, so a stalled connection sends fewer requests and carries less weight in the pooled distribution. A delay can include the client, scheduling, network stack, application and handoff. Even the matched baseline includes these costs. The earlier comparison used a different dispatcher and a blocking peer reader. Differences between runs cannot be attributed to a single code change. One scale trial illustrates behavior on this host and provides no production guarantee. Repeat with your own connections, traffic shape and deadlines.
+
+See [plain TCP measurements](latency.md#tcp-comparison-for-050) for the separate rollout and one-socket replacement experiments.
