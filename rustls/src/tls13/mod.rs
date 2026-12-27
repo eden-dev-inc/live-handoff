@@ -1,8 +1,8 @@
 use core::fmt;
 
-use crate::crypto;
-use crate::crypto::hash;
-use crate::suites::{CipherSuiteCommon, SupportedCipherSuite};
+use crate::tls::rustls::crypto;
+use crate::tls::rustls::crypto::hash;
+use crate::tls::rustls::suites::{CipherSuiteCommon, SupportedCipherSuite};
 
 pub(crate) mod key_schedule;
 
@@ -23,8 +23,8 @@ pub struct Tls13CipherSuite {
     /// How to produce a [MessageDecrypter] or [MessageEncrypter]
     /// from raw key material.
     ///
-    /// [MessageDecrypter]: crate::crypto::cipher::MessageDecrypter
-    /// [MessageEncrypter]: crate::crypto::cipher::MessageEncrypter
+    /// [MessageDecrypter]: crate::tls::rustls::crypto::cipher::MessageDecrypter
+    /// [MessageEncrypter]: crate::tls::rustls::crypto::cipher::MessageEncrypter
     pub aead_alg: &'static dyn crypto::cipher::Tls13AeadAlgorithm,
 
     /// How to create QUIC header and record protection algorithms
@@ -32,7 +32,7 @@ pub struct Tls13CipherSuite {
     ///
     /// Provide `None` to opt out of QUIC support for this suite.  It will
     /// not be offered in QUIC handshakes.
-    pub quic: Option<&'static dyn crate::quic::Algorithm>,
+    pub quic: Option<&'static dyn crate::tls::rustls::quic::Algorithm>,
 }
 
 impl Tls13CipherSuite {
@@ -59,9 +59,9 @@ impl Tls13CipherSuite {
     }
 
     /// Returns a `quic::Suite` for the ciphersuite, if supported.
-    pub fn quic_suite(&'static self) -> Option<crate::quic::Suite> {
+    pub fn quic_suite(&'static self) -> Option<crate::tls::rustls::quic::Suite> {
         self.quic
-            .map(|quic| crate::quic::Suite { quic, suite: self })
+            .map(|quic| crate::tls::rustls::quic::Suite { quic, suite: self })
     }
 }
 

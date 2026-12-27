@@ -8,13 +8,13 @@ use subtle::ConstantTimeEq;
 
 use super::ring_like::aead;
 use super::ring_like::rand::{SecureRandom, SystemRandom};
-use crate::error::Error;
+use crate::tls::rustls::error::Error;
 #[cfg(debug_assertions)]
-use crate::log::debug;
-use crate::polyfill::try_split_at;
-use crate::rand::GetRandomFailed;
-use crate::server::ProducesTickets;
-use crate::sync::Arc;
+use crate::tls::rustls::log::debug;
+use crate::tls::rustls::polyfill::try_split_at;
+use crate::tls::rustls::rand::GetRandomFailed;
+use crate::tls::rustls::server::ProducesTickets;
+use crate::tls::rustls::sync::Arc;
 
 /// A concrete, safe ticket creation mechanism.
 pub struct Ticketer {}
@@ -24,9 +24,9 @@ impl Ticketer {
     /// with a 12 hour life and randomly generated keys.
     ///
     /// The encryption mechanism used is Chacha20Poly1305.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub fn new() -> Result<Arc<dyn ProducesTickets>, Error> {
-        Ok(Arc::new(crate::ticketer::TicketRotator::new(
+        Ok(Arc::new(crate::tls::rustls::ticketer::TicketRotator::new(
             6 * 60 * 60,
             make_ticket_generator,
         )?))
@@ -95,9 +95,7 @@ impl ProducesTickets for AeadTicketer {
     fn encrypt(&self, message: &[u8]) -> Option<Vec<u8>> {
         // Random nonce, because a counter is a privacy leak.
         let mut nonce_buf = [0u8; 12];
-        SystemRandom::new()
-            .fill(&mut nonce_buf)
-            .ok()?;
+        SystemRandom::new().fill(&mut nonce_buf).ok()?;
         let nonce = aead::Nonce::assume_unique_for_key(nonce_buf);
         let aad = aead::Aad::from(self.key_name);
 
@@ -133,11 +131,7 @@ impl ProducesTickets for AeadTicketer {
 
     /// Decrypt `ciphertext` and recover the original message.
     fn decrypt(&self, ciphertext: &[u8]) -> Option<Vec<u8>> {
-        if ciphertext.len()
-            > self
-                .maximum_ciphertext_len
-                .load(Ordering::SeqCst)
-        {
+        if ciphertext.len() > self.maximum_ciphertext_len.load(Ordering::SeqCst) {
             #[cfg(debug_assertions)]
             debug!("rejected over-length ticket");
             return None;
@@ -192,7 +186,7 @@ impl Debug for AeadTicketer {
 
 static TICKETER_AEAD: &aead::Algorithm = &aead::CHACHA20_POLY1305;
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use core::time::Duration;
 
@@ -230,7 +224,9 @@ mod tests {
 
     #[test]
     fn ticketrotator_switching_test() {
-        let t = Arc::new(crate::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap());
+        let t = Arc::new(
+            crate::tls::rustls::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap(),
+        );
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");
@@ -257,7 +253,8 @@ mod tests {
 
     #[test]
     fn ticketrotator_remains_usable_over_temporary_ticketer_creation_failure() {
-        let mut t = crate::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap();
+        let mut t =
+            crate::tls::rustls::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap();
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");
@@ -291,7 +288,9 @@ mod tests {
     #[test]
     fn ticketswitcher_switching_test() {
         #[expect(deprecated)]
-        let t = Arc::new(crate::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap());
+        let t = Arc::new(
+            crate::tls::rustls::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap(),
+        );
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");
@@ -319,7 +318,8 @@ mod tests {
     #[test]
     fn ticketswitcher_recover_test() {
         #[expect(deprecated)]
-        let mut t = crate::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap();
+        let mut t =
+            crate::tls::rustls::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap();
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");

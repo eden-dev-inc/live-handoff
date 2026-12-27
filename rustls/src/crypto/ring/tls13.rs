@@ -2,19 +2,21 @@ use alloc::boxed::Box;
 
 use super::ring_like::hkdf::KeyType;
 use super::ring_like::{aead, hkdf, hmac};
-use crate::crypto;
-use crate::crypto::cipher::{
+use crate::tls::rustls::crypto;
+use crate::tls::rustls::crypto::cipher::{
     AeadKey, InboundOpaqueMessage, Iv, MessageDecrypter, MessageEncrypter, Nonce,
     Tls13AeadAlgorithm, UnsupportedOperationError, make_tls13_aad,
 };
-use crate::crypto::tls13::{Hkdf, HkdfExpander, OkmBlock, OutputLengthError};
-use crate::enums::{CipherSuite, ContentType, ProtocolVersion};
-use crate::error::Error;
-use crate::msgs::message::{
+use crate::tls::rustls::crypto::tls13::{Hkdf, HkdfExpander, OkmBlock, OutputLengthError};
+use crate::tls::rustls::enums::{CipherSuite, ContentType, ProtocolVersion};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::msgs::message::{
     InboundPlainMessage, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
 };
-use crate::suites::{CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite};
-use crate::tls13::Tls13CipherSuite;
+use crate::tls::rustls::suites::{
+    CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite,
+};
+use crate::tls::rustls::tls13::Tls13CipherSuite;
 
 /// The TLS1.3 ciphersuite TLS_CHACHA20_POLY1305_SHA256
 pub static TLS13_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =

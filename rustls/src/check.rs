@@ -1,7 +1,7 @@
-use crate::enums::{ContentType, HandshakeType};
-use crate::error::Error;
-use crate::log::warn;
-use crate::msgs::message::MessagePayload;
+use crate::tls::rustls::enums::{ContentType, HandshakeType};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::log::warn;
+use crate::tls::rustls::msgs::message::MessagePayload;
 
 /// For a Message $m, and a HandshakePayload enum member $payload_type,
 /// return Ok(payload) if $m is both a handshake message and one that
@@ -10,12 +10,12 @@ use crate::msgs::message::MessagePayload;
 macro_rules! require_handshake_msg(
   ( $m:expr, $handshake_type:path, $payload_type:path ) => (
     match &$m.payload {
-        MessagePayload::Handshake { parsed: $crate::msgs::handshake::HandshakeMessagePayload(
+        MessagePayload::Handshake { parsed: $crate::tls::rustls::msgs::handshake::HandshakeMessagePayload(
             $payload_type(hm),
         ), .. } => Ok(hm),
-        payload => Err($crate::check::inappropriate_handshake_message(
+        payload => Err($crate::tls::rustls::check::inappropriate_handshake_message(
             payload,
-            &[$crate::ContentType::Handshake],
+            &[$crate::tls::rustls::ContentType::Handshake],
             &[$handshake_type]))
     }
   )
@@ -25,13 +25,13 @@ macro_rules! require_handshake_msg(
 macro_rules! require_handshake_msg_move(
   ( $m:expr, $handshake_type:path, $payload_type:path ) => (
     match $m.payload {
-        MessagePayload::Handshake { parsed: $crate::msgs::handshake::HandshakeMessagePayload(
+        MessagePayload::Handshake { parsed: $crate::tls::rustls::msgs::handshake::HandshakeMessagePayload(
             $payload_type(hm),
         ), .. } => Ok(hm),
         payload =>
-            Err($crate::check::inappropriate_handshake_message(
+            Err($crate::tls::rustls::check::inappropriate_handshake_message(
                 &payload,
-                &[$crate::ContentType::Handshake],
+                &[$crate::tls::rustls::ContentType::Handshake],
                 &[$handshake_type]))
     }
   )

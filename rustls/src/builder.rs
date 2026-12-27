@@ -3,15 +3,15 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 
-use crate::client::EchMode;
-use crate::crypto::CryptoProvider;
-use crate::error::Error;
-use crate::msgs::handshake::ALL_KEY_EXCHANGE_ALGORITHMS;
-use crate::sync::Arc;
-use crate::time_provider::TimeProvider;
-use crate::versions;
+use crate::tls::rustls::client::EchMode;
+use crate::tls::rustls::crypto::CryptoProvider;
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::msgs::handshake::ALL_KEY_EXCHANGE_ALGORITHMS;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::time_provider::TimeProvider;
+use crate::tls::rustls::versions;
 #[cfg(doc)]
-use crate::{ClientConfig, ServerConfig};
+use crate::tls::rustls::{ClientConfig, ServerConfig};
 
 /// A [builder] for [`ServerConfig`] or [`ClientConfig`] values.
 ///
@@ -30,8 +30,8 @@ use crate::{ClientConfig, ServerConfig};
 /// supported protocol versions.
 ///
 /// ```
-/// # #[cfg(feature = "aws_lc_rs")] {
-/// # rustls::crypto::aws_lc_rs::default_provider().install_default();
+/// use live_handoff::tls::rustls;
+/// # let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 /// use rustls::{ClientConfig, ServerConfig};
 /// ClientConfig::builder()
 /// //  ...
@@ -40,19 +40,17 @@ use crate::{ClientConfig, ServerConfig};
 /// ServerConfig::builder()
 /// //  ...
 /// # ;
-/// # }
 /// ```
 ///
 /// You may also override the choice of protocol versions:
 ///
 /// ```no_run
-/// # #[cfg(feature = "aws_lc_rs")] {
-/// # rustls::crypto::aws_lc_rs::default_provider().install_default();
+/// use live_handoff::tls::rustls;
+/// # let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 /// # use rustls::ServerConfig;
 /// ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
 /// //  ...
 /// # ;
-/// # }
 /// ```
 ///
 /// Overriding the default cryptographic provider introduces a `Result` that must be unwrapped,
@@ -82,14 +80,13 @@ use crate::{ClientConfig, ServerConfig};
 /// For example:
 ///
 /// ```
-/// # #[cfg(feature = "aws_lc_rs")] {
-/// # rustls::crypto::aws_lc_rs::default_provider().install_default();
+/// use live_handoff::tls::rustls;
+/// # let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 /// # use rustls::ClientConfig;
 /// # let root_certs = rustls::RootCertStore::empty();
 /// ClientConfig::builder()
 ///     .with_root_certificates(root_certs)
 ///     .with_no_client_auth();
-/// # }
 /// ```
 ///
 /// # ServerConfig certificate configuration
@@ -106,18 +103,17 @@ use crate::{ClientConfig, ServerConfig};
 /// For example:
 ///
 /// ```no_run
-/// # #[cfg(feature = "aws_lc_rs")] {
-/// # rustls::crypto::aws_lc_rs::default_provider().install_default();
+/// use live_handoff::tls::rustls;
+/// # let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 /// # use rustls::ServerConfig;
 /// # let certs = vec![];
-/// # let private_key = pki_types::PrivateKeyDer::from(
-/// #    pki_types::PrivatePkcs8KeyDer::from(vec![])
+/// # let private_key = rustls::pki_types::PrivateKeyDer::from(
+/// #    rustls::pki_types::PrivatePkcs8KeyDer::from(vec![])
 /// # );
 /// ServerConfig::builder()
 ///     .with_no_client_auth()
 ///     .with_single_cert(certs, private_key)
 ///     .expect("bad certificate/key");
-/// # }
 /// ```
 ///
 /// # Types
@@ -147,19 +143,19 @@ use crate::{ClientConfig, ServerConfig};
 ///
 /// [builder]: https://rust-unofficial.github.io/patterns/patterns/creational/builder.html
 /// [typestate]: http://cliffle.com/blog/rust-typestate/
-/// [`ServerConfig`]: crate::ServerConfig
-/// [`ServerConfig::builder`]: crate::ServerConfig::builder
-/// [`ClientConfig`]: crate::ClientConfig
-/// [`ClientConfig::builder()`]: crate::ClientConfig::builder()
-/// [`ServerConfig::builder()`]: crate::ServerConfig::builder()
-/// [`ClientConfig::builder_with_provider()`]: crate::ClientConfig::builder_with_provider()
-/// [`ServerConfig::builder_with_provider()`]: crate::ServerConfig::builder_with_provider()
+/// [`ServerConfig`]: crate::tls::rustls::ServerConfig
+/// [`ServerConfig::builder`]: crate::tls::rustls::ServerConfig::builder
+/// [`ClientConfig`]: crate::tls::rustls::ClientConfig
+/// [`ClientConfig::builder()`]: crate::tls::rustls::ClientConfig::builder()
+/// [`ServerConfig::builder()`]: crate::tls::rustls::ServerConfig::builder()
+/// [`ClientConfig::builder_with_provider()`]: crate::tls::rustls::ClientConfig::builder_with_provider()
+/// [`ServerConfig::builder_with_provider()`]: crate::tls::rustls::ServerConfig::builder_with_provider()
 /// [`ConfigBuilder<ClientConfig, WantsVerifier>`]: struct.ConfigBuilder.html#impl-3
 /// [`ConfigBuilder<ServerConfig, WantsVerifier>`]: struct.ConfigBuilder.html#impl-6
-/// [`WantsClientCert`]: crate::client::WantsClientCert
-/// [`WantsServerCert`]: crate::server::WantsServerCert
-/// [`CryptoProvider::get_default`]: crate::crypto::CryptoProvider::get_default
-/// [`DangerousClientConfigBuilder::with_custom_certificate_verifier`]: crate::client::danger::DangerousClientConfigBuilder::with_custom_certificate_verifier
+/// [`WantsClientCert`]: crate::tls::rustls::client::WantsClientCert
+/// [`WantsServerCert`]: crate::tls::rustls::server::WantsServerCert
+/// [`CryptoProvider::get_default`]: crate::tls::rustls::crypto::CryptoProvider::get_default
+/// [`DangerousClientConfigBuilder::with_custom_certificate_verifier`]: crate::tls::rustls::client::danger::DangerousClientConfigBuilder::with_custom_certificate_verifier
 #[derive(Clone)]
 pub struct ConfigBuilder<Side: ConfigSide, State> {
     pub(crate) state: State,
@@ -178,9 +174,7 @@ impl<Side: ConfigSide, State> ConfigBuilder<Side, State> {
 impl<Side: ConfigSide, State: fmt::Debug> fmt::Debug for ConfigBuilder<Side, State> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let side_name = core::any::type_name::<Side>();
-        let (ty, _) = side_name
-            .split_once('<')
-            .unwrap_or((side_name, ""));
+        let (ty, _) = side_name.split_once('<').unwrap_or((side_name, ""));
         let (_, name) = ty.rsplit_once("::").unwrap_or(("", ty));
 
         f.debug_struct(&format!("ConfigBuilder<{name}, _>",))
@@ -240,10 +234,7 @@ impl<S: ConfigSide> ConfigBuilder<S, WantsVersions> {
 
         for cs in self.provider.cipher_suites.iter() {
             let cs_kx = cs.key_exchange_algorithms();
-            if cs_kx
-                .iter()
-                .any(|kx| supported_kx_algos.contains(kx))
-            {
+            if cs_kx.iter().any(|kx| supported_kx_algos.contains(kx)) {
                 continue;
             }
             let suite_name = cs.common().suite;
@@ -276,15 +267,15 @@ pub struct WantsVerifier {
 
 /// Helper trait to abstract [`ConfigBuilder`] over building a [`ClientConfig`] or [`ServerConfig`].
 ///
-/// [`ClientConfig`]: crate::ClientConfig
-/// [`ServerConfig`]: crate::ServerConfig
+/// [`ClientConfig`]: crate::tls::rustls::ClientConfig
+/// [`ServerConfig`]: crate::tls::rustls::ServerConfig
 pub trait ConfigSide: sealed::Sealed {}
 
-impl ConfigSide for crate::ClientConfig {}
-impl ConfigSide for crate::ServerConfig {}
+impl ConfigSide for crate::tls::rustls::ClientConfig {}
+impl ConfigSide for crate::tls::rustls::ServerConfig {}
 
 mod sealed {
     pub trait Sealed {}
-    impl Sealed for crate::ClientConfig {}
-    impl Sealed for crate::ServerConfig {}
+    impl Sealed for crate::tls::rustls::ClientConfig {}
+    impl Sealed for crate::tls::rustls::ServerConfig {}
 }

@@ -10,7 +10,7 @@ Enable metrics on the dependency in your application's `Cargo.toml`. Include `"s
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.4.4", features = ["telemetry"] }
+live-handoff = { version = "=0.6.0", features = ["telemetry"] }
 ```
 
 Register **once per runtime**, then share the handle or clone it. Repeated registration creates duplicate series. Use the re-exported fast-telemetry 0.11.0 API or pass a matching runtime the application already owns.
@@ -69,7 +69,7 @@ Create a fresh runtime in B. Counters reset on process exit. Preserve the host's
 
 ## TLS worker steps
 
-In the [source candidate](tls.md#install-from-the-checkout), enable `tls` and `telemetry` together, or `tls` and `logging` for both metrics and structured records. Attach the handle to the local profile in **each** worker, before creating the original endpoint or calling `receive`. The example below accepts an existing server profile. Use the same builder on a client profile.
+For [TLS handoff](tls.md#enable-tls), enable `tls` and `telemetry` together, or `tls` and `logging` for both metrics and structured records. Attach the handle to the local profile in **each** worker, before creating the original endpoint or calling `receive`. The example below accepts an existing server profile. Use the same builder on a client profile.
 
 ```rust
 #[cfg(feature = "tls")]

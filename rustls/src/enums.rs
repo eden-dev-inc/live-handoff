@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types)]
 #![allow(missing_docs)]
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::enums::HashAlgorithm;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::enums::HashAlgorithm;
 
 enum_builder! {
     /// The `AlertDescription` TLS protocol enum.  Values in this enum are taken
@@ -636,10 +636,10 @@ enum_builder! {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use super::*;
-    use crate::msgs::enums::tests::{test_enum8, test_enum16};
+    use crate::tls::rustls::msgs::enums::tests::{test_enum8, test_enum16};
 
     #[test]
     fn test_enums() {

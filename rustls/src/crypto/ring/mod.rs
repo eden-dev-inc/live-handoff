@@ -3,26 +3,26 @@ pub(crate) use ring as ring_like;
 use webpki::ring as webpki_algs;
 use zeroize::Zeroizing;
 
-use crate::Error;
-use crate::crypto::{CryptoProvider, KeyProvider, SecureRandom, SupportedKxGroup};
-use crate::enums::SignatureScheme;
-use crate::rand::GetRandomFailed;
-use crate::sign::SigningKey;
-use crate::suites::SupportedCipherSuite;
-use crate::sync::Arc;
-use crate::webpki::WebPkiSupportedAlgorithms;
+use crate::tls::rustls::Error;
+use crate::tls::rustls::crypto::{CryptoProvider, KeyProvider, SecureRandom, SupportedKxGroup};
+use crate::tls::rustls::enums::SignatureScheme;
+use crate::tls::rustls::rand::GetRandomFailed;
+use crate::tls::rustls::sign::SigningKey;
+use crate::tls::rustls::suites::SupportedCipherSuite;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::webpki::WebPkiSupportedAlgorithms;
 
 /// Using software keys for authentication.
 pub mod sign;
 
 pub(crate) mod hash;
-#[cfg(any(test, feature = "tls12"))]
+#[cfg(any(rustls_test, rustls_feature = "tls12"))]
 pub(crate) mod hmac;
 pub(crate) mod kx;
 pub(crate) mod quic;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub(crate) mod ticketer;
-#[cfg(feature = "tls12")]
+#[cfg(rustls_feature = "tls12")]
 pub(crate) mod tls12;
 pub(crate) mod tls13;
 
@@ -76,23 +76,23 @@ pub static ALL_CIPHER_SUITES: &[SupportedCipherSuite] = &[
     tls13::TLS13_AES_128_GCM_SHA256,
     tls13::TLS13_CHACHA20_POLY1305_SHA256,
     // TLS1.2 suites
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 ];
 
 /// All defined cipher suites supported by *ring* appear in this module.
 pub mod cipher_suite {
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub use super::tls12::{
         TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
         TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -181,13 +181,13 @@ pub static DEFAULT_KX_GROUPS: &[&dyn SupportedKxGroup] = ALL_KX_GROUPS;
 pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] =
     &[kx_group::SECP384R1, kx_group::X25519, kx_group::SECP256R1];
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub use ticketer::Ticketer;
 
 /// Compatibility shims between ring 0.16.x and 0.17.x API
 mod ring_shim {
     use super::ring_like;
-    use crate::crypto::SharedSecret;
+    use crate::tls::rustls::crypto::SharedSecret;
 
     pub(super) fn agree_ephemeral(
         priv_key: ring_like::agreement::EphemeralPrivateKey,

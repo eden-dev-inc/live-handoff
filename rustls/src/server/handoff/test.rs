@@ -5,9 +5,9 @@ use std::time::Instant;
 use pki_types::DnsName;
 
 use super::*;
-use crate::ClientConnection;
-use crate::handoff::TransportKey;
-use crate::handoff::test::{IDENTITY, configs, sockets};
+use crate::tls::rustls::ClientConnection;
+use crate::tls::rustls::handoff::TransportKey;
+use crate::tls::rustls::handoff::test::{IDENTITY, configs, sockets};
 
 fn grant(source: &Server) -> Grant {
     let worker = Worker {
@@ -39,19 +39,13 @@ fn damaged_or_incompatible_transfers_leave_the_source_intact() {
         stream.write_all(b"a").expect("request");
         stream.flush().expect("sent");
         let mut response = [0];
-        stream
-            .read_exact(&mut response)
-            .expect("response");
+        stream.read_exact(&mut response).expect("response");
         assert_eq!(&response, b"b");
     });
-    let duplicate = tcp
-        .try_clone()
-        .expect("dormant descriptor");
+    let duplicate = tcp.try_clone().expect("dormant descriptor");
     let mut source = Server::new(profile.clone(), tcp).expect("source");
     let mut request = [0];
-    source
-        .read_exact(&mut request)
-        .expect("request");
+    source.read_exact(&mut request).expect("request");
     assert_eq!(&request, b"a");
 
     let grant = grant(&source);
@@ -61,13 +55,8 @@ fn damaged_or_incompatible_transfers_leave_the_source_intact() {
         .seal(&key)
         .expect("wrapped");
     let refuse = |key: &TransportKey, bytes: &[u8]| {
-        let mut target = Server::new(
-            profile.clone(),
-            duplicate
-                .try_clone()
-                .expect("duplicate"),
-        )
-        .expect("target");
+        let mut target = Server::new(profile.clone(), duplicate.try_clone().expect("duplicate"))
+            .expect("target");
         assert!(state::restore(&mut target, &grant, key, bytes).is_err());
         assert!(target.connection().is_handshaking());
     };
@@ -83,7 +72,10 @@ fn damaged_or_incompatible_transfers_leave_the_source_intact() {
     let mut extra = frame;
     extra.push(0);
     refuse(&key, &extra);
-    refuse(&key, &vec![0; crate::handoff::state::MAX_SIZE + 1]);
+    refuse(
+        &key,
+        &vec![0; crate::tls::rustls::handoff::state::MAX_SIZE + 1],
+    );
 
     source
         .stream
@@ -96,11 +88,7 @@ fn damaged_or_incompatible_transfers_leave_the_source_intact() {
     // output mixed into the queue must still refuse without consuming it.
     source.profile.buffers = BufferPolicy::new(BufferSizes::MAX, false).expect("limits");
     assert!(state::capture(&source, &grant).is_ok());
-    source
-        .stream
-        .conn
-        .refresh_traffic_keys()
-        .expect("control");
+    source.stream.conn.refresh_traffic_keys().expect("control");
     let before = source.buffered();
     assert!(matches!(state::capture(&source, &grant), Err(Error::Busy)));
     assert_eq!(source.buffered(), before);
@@ -127,29 +115,18 @@ fn a_short_write_retains_only_the_unsent_update_suffix() {
         stream.write_all(b"a").expect("request");
         stream.flush().expect("sent");
         let mut response = [0; 2];
-        stream
-            .read_exact(&mut response)
-            .expect("response");
+        stream.read_exact(&mut response).expect("response");
         assert_eq!(&response, b"bc");
     });
 
     let duplicate = tcp.try_clone().expect("staging socket");
     let mut source = Server::new(profile.clone(), tcp).expect("source");
     assert_eq!(source.refresh_traffic_keys(), Err(Error::Busy));
-    source
-        .read_exact(&mut [0])
-        .expect("request");
+    source.read_exact(&mut [0]).expect("request");
     let grant = grant(&source);
-    source
-        .stream
-        .conn
-        .writer()
-        .write_all(b"b")
-        .expect("app");
+    source.stream.conn.writer().write_all(b"b").expect("app");
     let application = source.buffered().pending_tls;
-    source
-        .refresh_traffic_keys()
-        .expect("request");
+    source.refresh_traffic_keys().expect("request");
     assert_eq!(source.buffered().pending_tls, application + 27);
     assert!(state::capture(&source, &grant).is_ok());
 
@@ -165,11 +142,7 @@ fn a_short_write_retains_only_the_unsent_update_suffix() {
             .expect("partial");
         assert_ne!(n, 0);
     }
-    source
-        .stream
-        .sock
-        .write_all(&prefix)
-        .expect("prefix");
+    source.stream.sock.write_all(&prefix).expect("prefix");
     assert_eq!(source.buffered().pending_tls, 14);
     let limits = |pending_tls| BufferSizes {
         pending_tls,
@@ -180,9 +153,7 @@ fn a_short_write_retains_only_the_unsent_update_suffix() {
         .with_key_update_handoff(limits(13))
         .expect("cap");
     assert!(matches!(state::capture(&source, &grant), Err(Error::Busy)));
-    source.profile = profile
-        .with_key_update_handoff(limits(14))
-        .expect("exact");
+    source.profile = profile.with_key_update_handoff(limits(14)).expect("exact");
     let key = TransportKey::for_test();
     let frame = state::capture(&source, &grant)
         .expect("capture")
@@ -193,12 +164,8 @@ fn a_short_write_retains_only_the_unsent_update_suffix() {
     assert!(!staged.connection().wants_write());
     drop((pending, staged));
     assert_eq!(source.buffered().pending_tls, 14);
-    source
-        .flush()
-        .expect("original finishes the update");
-    source
-        .write_all(b"c")
-        .expect("after update");
+    source.flush().expect("original finishes the update");
+    source.write_all(b"c").expect("after update");
     source.flush().expect("reply");
     peer.join().expect("peer");
 }

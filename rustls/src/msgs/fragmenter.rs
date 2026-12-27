@@ -1,6 +1,6 @@
-use crate::Error;
-use crate::enums::{ContentType, ProtocolVersion};
-use crate::msgs::message::{OutboundChunks, OutboundPlainMessage, PlainMessage};
+use crate::tls::rustls::Error;
+use crate::tls::rustls::enums::{ContentType, ProtocolVersion};
+use crate::tls::rustls::msgs::message::{OutboundChunks, OutboundPlainMessage, PlainMessage};
 pub(crate) const MAX_FRAGMENT_LEN: usize = 16384;
 pub(crate) const PACKET_OVERHEAD: usize = 1 + 2 + 2;
 pub(crate) const MAX_FRAGMENT_SIZE: usize = MAX_FRAGMENT_LEN + PACKET_OVERHEAD;
@@ -28,7 +28,7 @@ impl MessageFragmenter {
     pub fn fragment_message<'a>(
         &self,
         msg: &'a PlainMessage,
-    ) -> impl Iterator<Item = OutboundPlainMessage<'a>> + 'a {
+    ) -> impl Iterator<Item = OutboundPlainMessage<'a>> + use<'a> {
         self.fragment_payload(msg.typ, msg.version, msg.payload.bytes().into())
     }
 
@@ -44,7 +44,7 @@ impl MessageFragmenter {
         typ: ContentType,
         version: ProtocolVersion,
         payload: OutboundChunks<'a>,
-    ) -> impl ExactSizeIterator<Item = OutboundPlainMessage<'a>> {
+    ) -> impl ExactSizeIterator<Item = OutboundPlainMessage<'a>> + use<'a> {
         Chunker::new(payload, self.max_frag).map(move |payload| OutboundPlainMessage {
             typ,
             version,
@@ -102,15 +102,15 @@ impl ExactSizeIterator for Chunker<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::prelude::v1::*;
     use std::vec;
 
     use super::{MessageFragmenter, PACKET_OVERHEAD};
-    use crate::enums::{ContentType, ProtocolVersion};
-    use crate::msgs::base::Payload;
-    use crate::msgs::message::{OutboundChunks, OutboundPlainMessage, PlainMessage};
+    use crate::tls::rustls::enums::{ContentType, ProtocolVersion};
+    use crate::tls::rustls::msgs::base::Payload;
+    use crate::tls::rustls::msgs::message::{OutboundChunks, OutboundPlainMessage, PlainMessage};
 
     fn msg_eq(
         m: &OutboundPlainMessage<'_>,
@@ -140,11 +140,8 @@ mod tests {
         };
 
         let mut frag = MessageFragmenter::default();
-        frag.set_max_fragment_size(Some(32))
-            .unwrap();
-        let q = frag
-            .fragment_message(&m)
-            .collect::<Vec<_>>();
+        frag.set_max_fragment_size(Some(32)).unwrap();
+        let q = frag.fragment_message(&m).collect::<Vec<_>>();
         assert_eq!(q.len(), 3);
         msg_eq(
             &q[0],
@@ -184,11 +181,8 @@ mod tests {
         };
 
         let mut frag = MessageFragmenter::default();
-        frag.set_max_fragment_size(Some(32))
-            .unwrap();
-        let q = frag
-            .fragment_message(&m)
-            .collect::<Vec<_>>();
+        frag.set_max_fragment_size(Some(32)).unwrap();
+        let q = frag.fragment_message(&m).collect::<Vec<_>>();
         assert_eq!(q.len(), 1);
         msg_eq(
             &q[0],

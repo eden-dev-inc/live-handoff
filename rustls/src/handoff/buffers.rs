@@ -7,12 +7,12 @@ use aws_lc_rs::aead::{Aad, NONCE_LEN, Nonce};
 use zeroize::Zeroizing;
 
 use super::{Error, Grant, TransportKey};
-use crate::ConnectionCommon;
-use crate::common_state::DEFAULT_BUFFER_LIMIT;
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::message::HEADER_SIZE;
+use crate::tls::rustls::ConnectionCommon;
+use crate::tls::rustls::common_state::DEFAULT_BUFFER_LIMIT;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::message::HEADER_SIZE;
 
-#[cfg(all(test, not(feature = "fips")))]
+#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
 mod test;
 
 /// Per-connection queue sizes in bytes, also used for admission limits.
@@ -104,16 +104,12 @@ pub(crate) fn request_update<D>(conn: &mut ConnectionCommon<D>) -> Result<(), Er
         || !conn.handoff_boundary()
         || conn.handoff_limits().is_none()
         || conn.handoff_output() != Output::Application
-        || conn
-            .record_layer
-            .handoff_progress()
-            .is_none()
+        || conn.record_layer.handoff_progress().is_none()
     {
         return Err(Error::Busy);
     }
     let before = conn.sendable_tls.len();
-    conn.refresh_traffic_keys()
-        .map_err(|_| Error::Busy)?;
+    conn.refresh_traffic_keys().map_err(|_| Error::Busy)?;
     if conn.sendable_tls.len() != before + UPDATE_SIZE {
         return Err(Error::Invalid);
     }
@@ -223,10 +219,8 @@ impl Pending {
         }
         let mut bytes = Zeroizing::new(Vec::with_capacity(sizes.total()));
         bytes.extend_from_slice(conn.handoff_fragment());
-        conn.received_plaintext
-            .copy_pending(&mut bytes);
-        conn.sendable_tls
-            .copy_pending(&mut bytes);
+        conn.received_plaintext.copy_pending(&mut bytes);
+        conn.sendable_tls.copy_pending(&mut bytes);
         // The reply is already protected by rustls and precedes the
         // successor's own activation update. Rollback leaves it deferred.
         bytes.extend_from_slice(conn.handoff_reply());
@@ -262,15 +256,9 @@ impl Pending {
             return Err(Error::Invalid);
         }
         let aad = Aad::from(&frame[..reader.used()]);
-        let nonce = Nonce::try_assume_unique_for_key(
-            reader
-                .take(NONCE_LEN)
-                .ok_or(Error::Invalid)?,
-        )
-        .map_err(|_| Error::Invalid)?;
-        let block = reader
-            .take(sizes.total() + TAG_LEN)
-            .ok_or(Error::Invalid)?;
+        let nonce = Nonce::try_assume_unique_for_key(reader.take(NONCE_LEN).ok_or(Error::Invalid)?)
+            .map_err(|_| Error::Invalid)?;
+        let block = reader.take(sizes.total() + TAG_LEN).ok_or(Error::Invalid)?;
         let mut bytes = Zeroizing::new(block.to_vec());
         let data = key
             .key()
@@ -293,23 +281,18 @@ impl Pending {
         if BufferSizes::measure(conn) != BufferSizes::default() {
             return Err(Error::Invalid);
         }
-        let (fragment, rest) = self
-            .bytes
-            .split_at(self.sizes.partial_record);
+        let (fragment, rest) = self.bytes.split_at(self.sizes.partial_record);
         let (unread, output) = rest.split_at(self.sizes.unread_plaintext);
 
         // Finish the original already-encrypted stream before the activation
         // KeyUpdate. Do not re-encrypt it or advance the write position again.
-        conn.sendable_tls
-            .append(output.to_vec());
-        conn.refresh_traffic_keys()
-            .map_err(|_| Error::Invalid)?;
+        conn.sendable_tls.append(output.to_vec());
+        conn.refresh_traffic_keys().map_err(|_| Error::Invalid)?;
         grant.remaining()?;
 
         // Publish plaintext only after the last fallible activation check.
         conn.restore_handoff_fragment(fragment);
-        conn.received_plaintext
-            .append(unread.to_vec());
+        conn.received_plaintext.append(unread.to_vec());
         Ok(())
     }
 }

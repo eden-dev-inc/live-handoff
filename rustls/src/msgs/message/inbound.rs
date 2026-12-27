@@ -1,8 +1,8 @@
 use core::ops::{Deref, DerefMut, Range};
 
-use crate::enums::{ContentType, ProtocolVersion};
-use crate::error::{Error, PeerMisbehaved};
-use crate::msgs::fragmenter::MAX_FRAGMENT_LEN;
+use crate::tls::rustls::enums::{ContentType, ProtocolVersion};
+use crate::tls::rustls::error::{Error, PeerMisbehaved};
+use crate::tls::rustls::msgs::fragmenter::MAX_FRAGMENT_LEN;
 
 /// A TLS frame, named TLSPlaintext in the standard.
 ///
@@ -109,9 +109,7 @@ impl<'a> BorrowedPayload<'a> {
             return;
         }
 
-        self.0 = core::mem::take(&mut self.0)
-            .split_at_mut(len)
-            .0;
+        self.0 = core::mem::take(&mut self.0).split_at_mut(len).0;
     }
 
     pub(crate) fn into_inner(self) -> &'a mut [u8] {

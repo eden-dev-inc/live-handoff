@@ -1,16 +1,16 @@
 use core::fmt;
 
-use crate::common_state::Protocol;
-use crate::crypto::cipher::{AeadKey, Iv};
-use crate::crypto::{self, KeyExchangeAlgorithm};
-use crate::enums::{CipherSuite, SignatureAlgorithm, SignatureScheme};
-use crate::msgs::handshake::ALL_KEY_EXCHANGE_ALGORITHMS;
-#[cfg(feature = "tls12")]
-use crate::tls12::Tls12CipherSuite;
-use crate::tls13::Tls13CipherSuite;
-#[cfg(feature = "tls12")]
-use crate::versions::TLS12;
-use crate::versions::{SupportedProtocolVersion, TLS13};
+use crate::tls::rustls::common_state::Protocol;
+use crate::tls::rustls::crypto::cipher::{AeadKey, Iv};
+use crate::tls::rustls::crypto::{self, KeyExchangeAlgorithm};
+use crate::tls::rustls::enums::{CipherSuite, SignatureAlgorithm, SignatureScheme};
+use crate::tls::rustls::msgs::handshake::ALL_KEY_EXCHANGE_ALGORITHMS;
+#[cfg(rustls_feature = "tls12")]
+use crate::tls::rustls::tls12::Tls12CipherSuite;
+use crate::tls::rustls::tls13::Tls13CipherSuite;
+#[cfg(rustls_feature = "tls12")]
+use crate::tls::rustls::versions::TLS12;
+use crate::tls::rustls::versions::{SupportedProtocolVersion, TLS13};
 
 /// Common state for cipher suites (both for TLS 1.2 and TLS 1.3)
 pub struct CipherSuiteCommon {
@@ -43,7 +43,7 @@ pub struct CipherSuiteCommon {
     /// ```
     /// [AEBounds]: https://eprint.iacr.org/2024/051.pdf
     /// [draft-irtf-aead-limits-08]: https://www.ietf.org/archive/id/draft-irtf-cfrg-aead-limits-08.html#section-5.1.1
-    /// [`quic::PacketKey::confidentiality_limit`]: crate::quic::PacketKey::confidentiality_limit
+    /// [`quic::PacketKey::confidentiality_limit`]: crate::tls::rustls::quic::PacketKey::confidentiality_limit
     ///
     /// For chacha20-poly1305 implementations, this should be set to `u64::MAX`:
     /// see <https://www.ietf.org/archive/id/draft-irtf-cfrg-aead-limits-08.html#section-5.2.1>
@@ -66,7 +66,7 @@ impl CipherSuiteCommon {
 #[derive(Clone, Copy, PartialEq)]
 pub enum SupportedCipherSuite {
     /// A TLS 1.2 cipher suite
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     Tls12(&'static Tls12CipherSuite),
     /// A TLS 1.3 cipher suite
     Tls13(&'static Tls13CipherSuite),
@@ -85,7 +85,7 @@ impl SupportedCipherSuite {
 
     pub(crate) fn common(&self) -> &CipherSuiteCommon {
         match self {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(inner) => &inner.common,
             Self::Tls13(inner) => &inner.common,
         }
@@ -94,7 +94,7 @@ impl SupportedCipherSuite {
     /// Return the inner `Tls13CipherSuite` for this suite, if it is a TLS1.3 suite.
     pub const fn tls13(&self) -> Option<&'static Tls13CipherSuite> {
         match self {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(_) => None,
             Self::Tls13(inner) => Some(inner),
         }
@@ -103,7 +103,7 @@ impl SupportedCipherSuite {
     /// Return supported protocol version for the cipher suite.
     pub fn version(&self) -> &'static SupportedProtocolVersion {
         match self {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(_) => &TLS12,
             Self::Tls13(_) => &TLS13,
         }
@@ -114,7 +114,7 @@ impl SupportedCipherSuite {
     pub fn usable_for_signature_algorithm(&self, _sig_alg: SignatureAlgorithm) -> bool {
         match self {
             Self::Tls13(_) => true, // no constraint expressed by ciphersuite (e.g., TLS1.3)
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(inner) => inner
                 .sign
                 .iter()
@@ -129,17 +129,14 @@ impl SupportedCipherSuite {
     pub(crate) fn usable_for_protocol(&self, proto: Protocol) -> bool {
         match proto {
             Protocol::Tcp => true,
-            Protocol::Quic => self
-                .tls13()
-                .and_then(|cs| cs.quic)
-                .is_some(),
+            Protocol::Quic => self.tls13().and_then(|cs| cs.quic).is_some(),
         }
     }
 
     /// Return `true` if this is backed by a FIPS-approved implementation.
     pub fn fips(&self) -> bool {
         match self {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(cs) => cs.fips(),
             Self::Tls13(cs) => cs.fips(),
         }
@@ -151,7 +148,7 @@ impl SupportedCipherSuite {
     /// support one or the other.
     pub(crate) fn key_exchange_algorithms(&self) -> &[KeyExchangeAlgorithm] {
         match self {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(tls12) => core::slice::from_ref(&tls12.kx),
             Self::Tls13(_) => ALL_KEY_EXCHANGE_ALGORITHMS,
         }
@@ -163,7 +160,7 @@ impl SupportedCipherSuite {
     /// support only one.
     pub(crate) fn usable_for_kx_algorithm(&self, _kxa: KeyExchangeAlgorithm) -> bool {
         match self {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(tls12) => tls12.kx == _kxa,
             Self::Tls13(_) => true,
         }
@@ -243,7 +240,7 @@ pub enum ConnectionTrafficSecrets {
     },
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use std::println;

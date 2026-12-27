@@ -6,44 +6,45 @@ use core::ops::Deref;
 
 use pki_types::ServerName;
 
-#[cfg(feature = "tls12")]
+#[cfg(rustls_feature = "tls12")]
 use super::tls12;
 use super::{ResolvesClientCert, Tls12Resumption};
-use crate::SupportedCipherSuite;
-#[cfg(feature = "logging")]
-use crate::bs_debug;
-use crate::check::inappropriate_handshake_message;
-use crate::client::client_conn::ClientConnectionData;
-use crate::client::common::ClientHelloDetails;
-use crate::client::ech::EchState;
-use crate::client::{ClientConfig, EchMode, EchStatus, tls13};
-use crate::common_state::{CommonState, HandshakeKind, KxState, State};
-use crate::conn::ConnectionRandoms;
-use crate::crypto::{ActiveKeyExchange, KeyExchangeAlgorithm};
-use crate::enums::{
+use crate::tls::rustls::SupportedCipherSuite;
+#[cfg(rustls_feature = "logging")]
+use crate::tls::rustls::bs_debug;
+use crate::tls::rustls::check::inappropriate_handshake_message;
+use crate::tls::rustls::client::client_conn::ClientConnectionData;
+use crate::tls::rustls::client::common::ClientHelloDetails;
+use crate::tls::rustls::client::ech::EchState;
+use crate::tls::rustls::client::{ClientConfig, EchMode, EchStatus, tls13};
+use crate::tls::rustls::common_state::{CommonState, HandshakeKind, KxState, State};
+use crate::tls::rustls::conn::ConnectionRandoms;
+use crate::tls::rustls::crypto::{ActiveKeyExchange, KeyExchangeAlgorithm};
+use crate::tls::rustls::enums::{
     AlertDescription, CertificateType, CipherSuite, ContentType, HandshakeType, ProtocolVersion,
 };
-use crate::error::{Error, PeerIncompatible, PeerMisbehaved};
-use crate::hash_hs::HandshakeHashBuffer;
-use crate::log::{debug, trace};
-use crate::msgs::base::Payload;
-use crate::msgs::enums::{Compression, ExtensionType};
-use crate::msgs::handshake::{
+use crate::tls::rustls::error::{Error, PeerIncompatible, PeerMisbehaved};
+use crate::tls::rustls::hash_hs::HandshakeHashBuffer;
+use crate::tls::rustls::log::{debug, trace};
+use crate::tls::rustls::msgs::base::Payload;
+use crate::tls::rustls::msgs::enums::{Compression, ExtensionType};
+use crate::tls::rustls::msgs::handshake::{
     CertificateStatusRequest, ClientExtensions, ClientExtensionsInput, ClientHelloPayload,
     ClientSessionTicket, ClientTicketRequest, EncryptedClientHello, HandshakeMessagePayload,
     HandshakePayload, HelloRetryRequest, KeyShareEntry, ProtocolName, PskKeyExchangeModes, Random,
     ServerNamePayload, SessionId, SupportedEcPointFormats, SupportedProtocolVersions,
     TransportParameters,
 };
-use crate::msgs::message::{Message, MessagePayload};
-use crate::msgs::persist;
-use crate::sync::Arc;
-use crate::tls13::key_schedule::KeyScheduleEarly;
-use crate::verify::ServerCertVerifier;
+use crate::tls::rustls::msgs::message::{Message, MessagePayload};
+use crate::tls::rustls::msgs::persist;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::tls13::key_schedule::KeyScheduleEarly;
+use crate::tls::rustls::verify::ServerCertVerifier;
 
 pub(super) type NextState<'a> = Box<dyn State<ClientConnectionData> + 'a>;
 pub(super) type NextStateOrError<'a> = Result<NextState<'a>, Error>;
-pub(super) type ClientContext<'a> = crate::common_state::Context<'a, ClientConnectionData>;
+pub(super) type ClientContext<'a> =
+    crate::tls::rustls::common_state::Context<'a, ClientConnectionData>;
 
 struct ExpectServerHello {
     input: ClientHelloInput,
@@ -89,7 +90,7 @@ impl ClientHelloInput {
             Some(_resuming) => {
                 debug!("Resuming session");
                 match &mut _resuming.value {
-                    #[cfg(feature = "tls12")]
+                    #[cfg(rustls_feature = "tls12")]
                     ClientSessionValue::Tls12(inner) => {
                         // If we have a ticket, we use the sessionid as a signal that
                         // we're  doing an abbreviated handshake.  See section 3.4 in
@@ -120,11 +121,8 @@ impl ClientHelloInput {
         };
 
         let hello = ClientHelloDetails::new(
-            extra_exts
-                .protocols
-                .clone()
-                .unwrap_or_default(),
-            crate::rand::random_u16(config.provider.secure_random)?,
+            extra_exts.protocols.clone().unwrap_or_default(),
+            crate::tls::rustls::rand::random_u16(config.provider.secure_random)?,
         );
 
         Ok(Self {
@@ -145,11 +143,7 @@ impl ClientHelloInput {
         cx: &mut ClientContext<'_>,
     ) -> NextStateOrError<'static> {
         let mut transcript_buffer = HandshakeHashBuffer::new();
-        if self
-            .config
-            .client_auth_cert_resolver
-            .has_certs()
-        {
+        if self.config.client_auth_cert_resolver.has_certs() {
             transcript_buffer.set_client_auth_enabled();
         }
 
@@ -224,11 +218,7 @@ fn emit_client_hello_for_retry(
                 .collect(),
         ),
         supported_versions: Some(supported_versions),
-        signature_schemes: Some(
-            config
-                .verifier
-                .supported_verify_schemes(),
-        ),
+        signature_schemes: Some(config.verifier.supported_verify_schemes()),
         extended_master_secret_request: Some(()),
         certificate_status_request: Some(CertificateStatusRequest::build_ocsp()),
         protocols: extra_exts.protocols.clone(),
@@ -240,10 +230,9 @@ fn emit_client_hello_for_retry(
         .cipher_suites
         .iter()
         .any(|cs| cs.tls13().is_some())
+        && let Some(schemes) = &mut exts.signature_schemes
     {
-        if let Some(schemes) = &mut exts.signature_schemes {
-            schemes.retain(|scheme| scheme.algorithm().is_some());
-        }
+        schemes.retain(|scheme| scheme.algorithm().is_some());
     }
 
     match extra_exts.transport_parameters.clone() {
@@ -252,10 +241,10 @@ fn emit_client_hello_for_retry(
         None => {}
     };
 
-    if supported_versions.tls13 {
-        if let Some(cas_extension) = config.verifier.root_hint_subjects() {
-            exts.certificate_authority_names = Some(cas_extension.to_owned());
-        }
+    if supported_versions.tls13
+        && let Some(cas_extension) = config.verifier.root_hint_subjects()
+    {
+        exts.certificate_authority_names = Some(cas_extension.to_owned());
     }
 
     // Send the ECPointFormat extension only if we are proposing ECDHE
@@ -299,13 +288,11 @@ fn emit_client_hello_for_retry(
             // algorithm is also supported separately by our provider for this version
             // (`find_kx_group` looks that up).
             if let Some((component_group, component_share)) =
-                key_share
-                    .hybrid_component()
-                    .filter(|(group, _)| {
-                        config
-                            .find_kx_group(*group, ProtocolVersion::TLSv1_3)
-                            .is_some()
-                    })
+                key_share.hybrid_component().filter(|(group, _)| {
+                    config
+                        .find_kx_group(*group, ProtocolVersion::TLSv1_3)
+                        .is_some()
+                })
             {
                 shares.push(KeyShareEntry::new(component_group, component_share));
             }
@@ -348,27 +335,21 @@ fn emit_client_hello_for_retry(
             false
         };
 
-    if config
-        .client_auth_cert_resolver
-        .only_raw_public_keys()
-    {
+    if config.client_auth_cert_resolver.only_raw_public_keys() {
         exts.client_certificate_types = Some(vec![CertificateType::RawPublicKey]);
     }
 
-    if config
-        .verifier
-        .requires_raw_public_keys()
-    {
+    if config.verifier.requires_raw_public_keys() {
         exts.server_certificate_types = Some(vec![CertificateType::RawPublicKey]);
     }
 
     // If this is a second client hello we're constructing in response to an HRR, and
     // we've rejected ECH or sent GREASE ECH, then we need to carry forward the
     // exact same ECH extension we used in the first hello.
-    if matches!(cx.data.ech_status, EchStatus::Rejected | EchStatus::Grease) & retryreq.is_some() {
-        if let Some(prev_ech_ext) = input.prev_ech_ext.take() {
-            exts.encrypted_client_hello = Some(prev_ech_ext);
-        }
+    if matches!(cx.data.ech_status, EchStatus::Rejected | EchStatus::Grease) & retryreq.is_some()
+        && let Some(prev_ech_ext) = input.prev_ech_ext.take()
+    {
+        exts.encrypted_client_hello = Some(prev_ech_ext);
     }
 
     // Do we have a SessionID or ticket cached for this host?
@@ -402,17 +383,14 @@ fn emit_client_hello_for_retry(
         extensions: exts,
     };
 
-    let ech_grease_ext = config
-        .ech_mode
-        .as_ref()
-        .and_then(|mode| match mode {
-            EchMode::Grease(cfg) => Some(cfg.grease_ext(
-                config.provider.secure_random,
-                input.server_name.clone(),
-                &chp_payload,
-            )),
-            _ => None,
-        });
+    let ech_grease_ext = config.ech_mode.as_ref().and_then(|mode| match mode {
+        EchMode::Grease(cfg) => Some(cfg.grease_ext(
+            config.provider.secure_random,
+            input.server_name.clone(),
+            &chp_payload,
+        )),
+        _ => None,
+    });
 
     match (cx.data.ech_status, &mut ech_state) {
         // If we haven't offered ECH, or have offered ECH but got a non-rejecting HRR, then
@@ -422,9 +400,7 @@ fn emit_client_hello_for_retry(
             chp_payload = ech_state.ech_hello(chp_payload, retryreq, &tls13_session)?;
             cx.data.ech_status = EchStatus::Offered;
             // Store the ECH extension in case we need to carry it forward in a subsequent hello.
-            input.prev_ech_ext = chp_payload
-                .encrypted_client_hello
-                .clone();
+            input.prev_ech_ext = chp_payload.encrypted_client_hello.clone();
         }
         // If we haven't offered ECH, and have no ECH state, then consider whether to use GREASE
         // ECH.
@@ -595,7 +571,7 @@ fn prepare_resumption<'a>(
     // If the server selected TLS 1.2, we can't resume.
     let suite = match suite {
         Some(SupportedCipherSuite::Tls13(suite)) => Some(suite),
-        #[cfg(feature = "tls12")]
+        #[cfg(rustls_feature = "tls12")]
         Some(SupportedCipherSuite::Tls12(_)) => return None,
         None => None,
     };
@@ -617,13 +593,14 @@ pub(super) fn process_alpn_protocol(
 ) -> Result<(), Error> {
     common.alpn_protocol = selected.map(ToOwned::to_owned);
 
-    if let Some(alpn_protocol) = &common.alpn_protocol {
-        if check_selected_offered && !offered_protocols.contains(alpn_protocol) {
-            return Err(common.send_fatal_alert(
-                AlertDescription::IllegalParameter,
-                PeerMisbehaved::SelectedUnofferedApplicationProtocol,
-            ));
-        }
+    if let Some(alpn_protocol) = &common.alpn_protocol
+        && check_selected_offered
+        && !offered_protocols.contains(alpn_protocol)
+    {
+        return Err(common.send_fatal_alert(
+            AlertDescription::IllegalParameter,
+            PeerMisbehaved::SelectedUnofferedApplicationProtocol,
+        ));
     }
 
     // RFC 9001 says: "While ALPN only specifies that servers use this alert, QUIC clients MUST
@@ -656,9 +633,7 @@ pub(super) fn process_server_cert_type_extension(
 ) -> Result<Option<(ExtensionType, CertificateType)>, Error> {
     process_cert_type_extension(
         common,
-        config
-            .verifier
-            .requires_raw_public_keys(),
+        config.verifier.requires_raw_public_keys(),
         server_cert_extension.copied(),
         ExtensionType::ServerCertificateType,
     )
@@ -671,9 +646,7 @@ pub(super) fn process_client_cert_type_extension(
 ) -> Result<Option<(ExtensionType, CertificateType)>, Error> {
     process_cert_type_extension(
         common,
-        config
-            .client_auth_cert_resolver
-            .only_raw_public_keys(),
+        config.client_auth_cert_resolver.only_raw_public_keys(),
         client_cert_extension.copied(),
         ExtensionType::ClientCertificateType,
     )
@@ -692,7 +665,7 @@ impl State<ClientConnectionData> for ExpectServerHello {
             require_handshake_msg!(m, HandshakeType::ServerHello, HandshakePayload::ServerHello)?;
         trace!("We got ServerHello {server_hello:#?}");
 
-        use crate::ProtocolVersion::{TLSv1_2, TLSv1_3};
+        use crate::tls::rustls::ProtocolVersion::{TLSv1_2, TLSv1_3};
         let config = &self.input.config;
         let tls13_supported = config.supports_version(TLSv1_3, cx.common.protocol);
 
@@ -763,23 +736,20 @@ impl State<ClientConnectionData> for ExpectServerHello {
             process_alpn_protocol(
                 cx.common,
                 &self.input.hello.alpn_protocols,
-                server_hello
-                    .selected_protocol
-                    .as_ref()
-                    .map(|s| s.as_ref()),
+                server_hello.selected_protocol.as_ref().map(|s| s.as_ref()),
                 self.input.config.check_selected_alpn,
             )?;
         }
 
         // If ECPointFormats extension is supplied by the server, it must contain
         // Uncompressed.  But it's allowed to be omitted.
-        if let Some(point_fmts) = &server_hello.ec_point_formats {
-            if !point_fmts.uncompressed {
-                return Err(cx.common.send_fatal_alert(
-                    AlertDescription::HandshakeFailure,
-                    PeerMisbehaved::ServerHelloMustOfferUncompressedEcPoints,
-                ));
-            }
+        if let Some(point_fmts) = &server_hello.ec_point_formats
+            && !point_fmts.uncompressed
+        {
+            return Err(cx.common.send_fatal_alert(
+                AlertDescription::HandshakeFailure,
+                PeerMisbehaved::ServerHelloMustOfferUncompressedEcPoints,
+            ));
         }
 
         let Some(Some(suite)) = self
@@ -821,9 +791,7 @@ impl State<ClientConnectionData> for ExpectServerHello {
         }
 
         // Start our handshake hash, and input the server-hello.
-        let mut transcript = self
-            .transcript_buffer
-            .start_hash(suite.hash_provider());
+        let mut transcript = self.transcript_buffer.start_hash(suite.hash_provider());
         transcript.add_message(&m);
 
         let randoms = ConnectionRandoms::new(self.input.random, server_hello.random);
@@ -839,13 +807,14 @@ impl State<ClientConnectionData> for ExpectServerHello {
                     transcript,
                     self.early_data_key_schedule,
                     // We always send a key share when TLS 1.3 is enabled.
-                    self.offered_key_share.unwrap(),
+                    self.offered_key_share
+                        .expect("TLS 1.3 client sent a key share"),
                     &m,
                     self.ech_state,
                     self.input,
                 )
             }
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             SupportedCipherSuite::Tls12(suite) => tls12::CompleteServerHelloHandling {
                 randoms,
                 transcript,
@@ -880,7 +849,10 @@ impl ExpectServerHelloOrHelloRetryRequest {
         cx.common.check_aligned_handshake()?;
 
         // We always send a key share when TLS 1.3 is enabled.
-        let offered_key_share = self.next.offered_key_share.unwrap();
+        let offered_key_share = self
+            .next
+            .offered_key_share
+            .expect("TLS 1.3 client sent a key share");
 
         // A retry request is illegal if it contains no cookie and asks for
         // retry of a group we already sent.
@@ -905,15 +877,15 @@ impl ExpectServerHelloOrHelloRetryRequest {
         }
 
         // Or has an empty cookie.
-        if let Some(cookie) = &hrr.cookie {
-            if cookie.0.is_empty() {
-                return Err({
-                    cx.common.send_fatal_alert(
-                        AlertDescription::IllegalParameter,
-                        PeerMisbehaved::IllegalHelloRetryRequestWithEmptyCookie,
-                    )
-                });
-            }
+        if let Some(cookie) = &hrr.cookie
+            && cookie.0.is_empty()
+        {
+            return Err({
+                cx.common.send_fatal_alert(
+                    AlertDescription::IllegalParameter,
+                    PeerMisbehaved::IllegalHelloRetryRequestWithEmptyCookie,
+                )
+            });
         }
 
         // Or asks us to change nothing.
@@ -1002,10 +974,7 @@ impl ExpectServerHelloOrHelloRetryRequest {
         }
 
         // This is the draft19 change where the transcript became a tree
-        let transcript = self
-            .next
-            .transcript_buffer
-            .start_hash(cs.hash_provider());
+        let transcript = self.next.transcript_buffer.start_hash(cs.hash_provider());
         let mut transcript_buffer = transcript.into_hrr_buffer();
         transcript_buffer.add_message(&m);
 
@@ -1061,9 +1030,7 @@ impl State<ClientConnectionData> for ExpectServerHelloOrHelloRetryRequest {
             MessagePayload::Handshake {
                 parsed: HandshakeMessagePayload(HandshakePayload::ServerHello(..)),
                 ..
-            } => self
-                .into_expect_server_hello()
-                .handle(cx, m),
+            } => self.into_expect_server_hello().handle(cx, m),
             MessagePayload::Handshake {
                 parsed: HandshakeMessagePayload(HandshakePayload::HelloRetryRequest(..)),
                 ..
@@ -1104,7 +1071,7 @@ fn process_cert_type_extension(
 
 pub(super) enum ClientSessionValue {
     Tls13(persist::Tls13ClientSessionValue),
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     Tls12(persist::Tls12ClientSessionValue),
 }
 
@@ -1120,7 +1087,7 @@ impl ClientSessionValue {
             .take_tls13_ticket(server_name)
             .map(ClientSessionValue::Tls13)
             .or_else(|| {
-                #[cfg(feature = "tls12")]
+                #[cfg(rustls_feature = "tls12")]
                 {
                     config
                         .resumption
@@ -1129,7 +1096,7 @@ impl ClientSessionValue {
                         .map(ClientSessionValue::Tls12)
                 }
 
-                #[cfg(not(feature = "tls12"))]
+                #[cfg(not(rustls_feature = "tls12"))]
                 None
             })
             .and_then(|resuming| {
@@ -1152,12 +1119,10 @@ impl ClientSessionValue {
                 None
             });
 
-        if let Some(resuming) = &found {
-            if cx.common.is_quic() {
-                cx.common.quic.params = resuming
-                    .tls13()
-                    .map(|v| v.quic_params());
-            }
+        if let Some(resuming) = &found
+            && cx.common.is_quic()
+        {
+            cx.common.quic.params = resuming.tls13().map(|v| v.quic_params());
         }
 
         found
@@ -1166,7 +1131,7 @@ impl ClientSessionValue {
     fn common(&self) -> &persist::ClientSessionCommon {
         match self {
             Self::Tls13(inner) => &inner.common,
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(inner) => &inner.common,
         }
     }
@@ -1174,7 +1139,7 @@ impl ClientSessionValue {
     fn tls13(&self) -> Option<&persist::Tls13ClientSessionValue> {
         match self {
             Self::Tls13(v) => Some(v),
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(_) => None,
         }
     }
@@ -1188,7 +1153,7 @@ impl ClientSessionValue {
             Self::Tls13(v) => v
                 .compatible_config(server_cert_verifier, client_creds)
                 .then_some(self),
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             Self::Tls12(v) => v
                 .compatible_config(server_cert_verifier, client_creds)
                 .then_some(self),

@@ -5,12 +5,12 @@ use core::fmt::Debug;
 use pki_types::{AlgorithmIdentifier, CertificateDer, PrivateKeyDer, SubjectPublicKeyInfoDer};
 
 use super::CryptoProvider;
-use crate::client::ResolvesClientCert;
-use crate::enums::{SignatureAlgorithm, SignatureScheme};
-use crate::error::{Error, InconsistentKeys};
-use crate::server::{ClientHello, ParsedCertificate, ResolvesServerCert};
-use crate::sync::Arc;
-use crate::x509;
+use crate::tls::rustls::client::ResolvesClientCert;
+use crate::tls::rustls::enums::{SignatureAlgorithm, SignatureScheme};
+use crate::tls::rustls::error::{Error, InconsistentKeys};
+use crate::tls::rustls::server::{ClientHello, ParsedCertificate, ResolvesServerCert};
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::x509;
 
 /// An abstract signing key.
 ///
@@ -26,9 +26,6 @@ use crate::x509;
 ///  - [`KeyProvider::load_private_key()`], or
 ///  - some other method outside of the `KeyProvider` extension trait,
 ///    for instance:
-///    - [`crypto::ring::sign::any_ecdsa_type()`]
-///    - [`crypto::ring::sign::any_eddsa_type()`]
-///    - [`crypto::ring::sign::any_supported_type()`]
 ///    - [`crypto::aws_lc_rs::sign::any_ecdsa_type()`]
 ///    - [`crypto::aws_lc_rs::sign::any_eddsa_type()`]
 ///    - [`crypto::aws_lc_rs::sign::any_supported_type()`]
@@ -43,19 +40,16 @@ use crate::x509;
 /// [`ResolvesServerCertUsingSni`]. Alternately, a `CertifiedKey` can be returned from a
 /// custom implementation of the [`ResolvesServerCert`] or [`ResolvesClientCert`] traits.
 ///
-/// [`KeyProvider::load_private_key()`]: crate::crypto::KeyProvider::load_private_key
-/// [`ConfigBuilder::with_single_cert()`]: crate::ConfigBuilder::with_single_cert
-/// [`ConfigBuilder::with_single_cert_with_ocsp()`]: crate::ConfigBuilder::with_single_cert_with_ocsp
-/// [`ConfigBuilder::with_client_auth_cert()`]: crate::ConfigBuilder::with_client_auth_cert
-/// [`crypto::ring::sign::any_ecdsa_type()`]: crate::crypto::ring::sign::any_ecdsa_type
-/// [`crypto::ring::sign::any_eddsa_type()`]: crate::crypto::ring::sign::any_eddsa_type
-/// [`crypto::ring::sign::any_supported_type()`]: crate::crypto::ring::sign::any_supported_type
-/// [`crypto::aws_lc_rs::sign::any_ecdsa_type()`]: crate::crypto::aws_lc_rs::sign::any_ecdsa_type
-/// [`crypto::aws_lc_rs::sign::any_eddsa_type()`]: crate::crypto::aws_lc_rs::sign::any_eddsa_type
-/// [`crypto::aws_lc_rs::sign::any_supported_type()`]: crate::crypto::aws_lc_rs::sign::any_supported_type
-/// [`ResolvesServerCertUsingSni`]: crate::server::ResolvesServerCertUsingSni
-/// [`ResolvesServerCert`]: crate::server::ResolvesServerCert
-/// [`ResolvesClientCert`]: crate::client::ResolvesClientCert
+/// [`KeyProvider::load_private_key()`]: crate::tls::rustls::crypto::KeyProvider::load_private_key
+/// [`ConfigBuilder::with_single_cert()`]: crate::tls::rustls::ConfigBuilder::with_single_cert
+/// [`ConfigBuilder::with_single_cert_with_ocsp()`]: crate::tls::rustls::ConfigBuilder::with_single_cert_with_ocsp
+/// [`ConfigBuilder::with_client_auth_cert()`]: crate::tls::rustls::ConfigBuilder::with_client_auth_cert
+/// [`crypto::aws_lc_rs::sign::any_ecdsa_type()`]: crate::tls::rustls::crypto::aws_lc_rs::sign::any_ecdsa_type
+/// [`crypto::aws_lc_rs::sign::any_eddsa_type()`]: crate::tls::rustls::crypto::aws_lc_rs::sign::any_eddsa_type
+/// [`crypto::aws_lc_rs::sign::any_supported_type()`]: crate::tls::rustls::crypto::aws_lc_rs::sign::any_supported_type
+/// [`ResolvesServerCertUsingSni`]: crate::tls::rustls::server::ResolvesServerCertUsingSni
+/// [`ResolvesServerCert`]: crate::tls::rustls::server::ResolvesServerCert
+/// [`ResolvesClientCert`]: crate::tls::rustls::client::ResolvesClientCert
 pub trait SigningKey: Debug + Send + Sync {
     /// Choose a `SignatureScheme` from those offered.
     ///
@@ -91,7 +85,7 @@ pub trait Signer: Debug + Send + Sync {
 ///
 /// For use with [`ConfigBuilder::with_cert_resolver()`].
 ///
-/// [`ConfigBuilder::with_cert_resolver()`]: crate::ConfigBuilder::with_cert_resolver
+/// [`ConfigBuilder::with_cert_resolver()`]: crate::tls::rustls::ConfigBuilder::with_cert_resolver
 #[derive(Debug)]
 pub struct SingleCertAndKey(Arc<CertifiedKey>);
 
@@ -155,15 +149,13 @@ impl CertifiedKey {
     /// verify that it matches the public key in the first certificate of the `cert_chain`
     /// if possible.
     ///
-    /// [`KeyProvider`]: crate::crypto::KeyProvider
+    /// [`KeyProvider`]: crate::tls::rustls::crypto::KeyProvider
     pub fn from_der(
         cert_chain: Vec<CertificateDer<'static>>,
         key: PrivateKeyDer<'static>,
         provider: &CryptoProvider,
     ) -> Result<Self, Error> {
-        let private_key = provider
-            .key_provider
-            .load_private_key(key)?;
+        let private_key = provider.key_provider.load_private_key(key)?;
 
         let certified_key = Self::new(cert_chain, private_key);
         match certified_key.keys_match() {
@@ -201,9 +193,7 @@ impl CertifiedKey {
 
     /// The end-entity certificate.
     pub fn end_entity_cert(&self) -> Result<&CertificateDer<'_>, Error> {
-        self.cert
-            .first()
-            .ok_or(Error::NoCertificatesPresented)
+        self.cert.first().ok_or(Error::NoCertificatesPresented)
     }
 }
 

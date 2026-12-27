@@ -1,11 +1,11 @@
 use alloc::vec::Vec;
 use core::mem;
 use core::ops::Range;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use std::io;
 
-#[cfg(feature = "std")]
-use crate::msgs::message::MAX_WIRE_SIZE;
+#[cfg(rustls_feature = "std")]
+use crate::tls::rustls::msgs::message::MAX_WIRE_SIZE;
 
 /// Conversion from a slice within a larger buffer into
 /// a `Range` offset within.
@@ -56,7 +56,9 @@ impl<'b> Delocator<'b> {
     pub(crate) fn slice_from_range(&'_ self, range: &Range<usize>) -> &'b [u8] {
         // safety: this unwrap is safe so long as `range` came from `locate()`
         // for the same buffer
-        self.slice.get(range.clone()).unwrap()
+        self.slice
+            .get(range.clone())
+            .expect("range located in this buffer")
     }
 
     #[inline]
@@ -135,9 +137,7 @@ impl BufferProgress {
         // the caller is about to discard `discard` bytes
         // from the front of the buffer.  adjust `processed`
         // down by the same amount.
-        self.processed = self
-            .processed
-            .saturating_sub(self.discard);
+        self.processed = self.processed.saturating_sub(self.discard);
         mem::take(&mut self.discard)
     }
 
@@ -176,8 +176,7 @@ impl DeframerVecBuffer {
              * 0          ^ self.used
              */
 
-            self.buf
-                .copy_within(taken..self.used, 0);
+            self.buf.copy_within(taken..self.used, 0);
             self.used -= taken;
         } else if taken >= self.used {
             self.used = 0;
@@ -193,7 +192,7 @@ impl DeframerVecBuffer {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl DeframerVecBuffer {
     /// Read some bytes from `rd`, and add them to the buffer.
     pub(crate) fn read(&mut self, rd: &mut dyn io::Read, in_handshake: bool) -> io::Result<usize> {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the shared TLS worker activation decision from Git or both archives."""
+"""Check the shared TLS worker activation decision from a checkout or one archive."""
 
 import argparse
 from pathlib import Path
@@ -12,14 +12,13 @@ sys.path.insert(0, str(HERE.parent))
 import anneal
 
 
-def inputs(fork):
-    # Pin the driver, both callers and the release and installation boundaries
-    # for review. Only the pure activation module is compiled by Anneal.
-    package = tomllib.loads((fork / "Cargo.toml").read_text())["package"]
-    if (package["name"], package["version"], package["edition"]) != (
-        "live-handoff-rustls", "0.1.3", "2021"
-    ):
-        raise SystemExit("Expected live-handoff-rustls 0.1.3 (Rust 2021)")
+def inputs():
+    package = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
+    if (package["name"], package["edition"]) != ("live-handoff", "2024"):
+        raise SystemExit("Expected the Live Handoff package (Rust 2024)")
+    fork = ROOT / "rustls"
+    if (fork / "Cargo.toml").exists():
+        raise SystemExit("Expected the embedded library")
     handoff = fork / "src" / "handoff"
     parts = {
         "activation.rs": (handoff / "activation.rs").read_bytes(),
@@ -28,6 +27,9 @@ def inputs(fork):
         "handoff.rs": (fork / "src/handoff.rs").read_bytes(),
         "client/handoff.rs": (fork / "src/client/handoff.rs").read_bytes(),
         "server/handoff.rs": (fork / "src/server/handoff.rs").read_bytes(),
+        "profile": (fork / "build.rs").read_bytes(),
+        "module": (ROOT / "src/tls.rs").read_bytes(),
+        "rustls": (fork / "src/lib.rs").read_bytes(),
         **anneal.proof_files(HERE),
     }
     anneal.check_pins(HERE, parts)
@@ -39,16 +41,11 @@ def inputs(fork):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fork", type=Path, default=ROOT / "rustls",
-                        help="rustls source directory or unpacked live-handoff-rustls package")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-source", action="store_true", help="check the source pins only")
     mode.add_argument("--output", type=Path, help="new directory for inputs, capture and receipt")
     args = parser.parse_args()
-    fork = args.fork.resolve()
-    if not (fork / "src/handoff/activation.rs").is_file():
-        parser.error("Use --fork to supply the matching live-handoff-rustls source directory")
-    anneal.verify(args.output, lambda: inputs(fork), "activation::decide", "2021", [ROOT, fork])
+    anneal.verify(args.output, inputs, "activation::decide", "2024", [ROOT])
 
 
 if __name__ == "__main__":

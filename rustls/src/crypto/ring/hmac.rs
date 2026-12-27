@@ -3,7 +3,7 @@
 use alloc::boxed::Box;
 
 use super::ring_like;
-use crate::crypto;
+use crate::tls::rustls::crypto;
 
 pub(crate) static HMAC_SHA256: Hmac = Hmac(&ring_like::hmac::HMAC_SHA256);
 pub(crate) static HMAC_SHA384: Hmac = Hmac(&ring_like::hmac::HMAC_SHA384);
@@ -40,9 +40,6 @@ impl crypto::hmac::Key for Key {
     }
 
     fn tag_len(&self) -> usize {
-        self.0
-            .algorithm()
-            .digest_algorithm()
-            .output_len()
+        self.0.algorithm().digest_algorithm().output_len()
     }
 }

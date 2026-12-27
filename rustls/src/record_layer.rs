@@ -1,10 +1,14 @@
 use alloc::boxed::Box;
 use core::cmp::min;
 
-use crate::crypto::cipher::{InboundOpaqueMessage, MessageDecrypter, MessageEncrypter};
-use crate::error::Error;
-use crate::log::trace;
-use crate::msgs::message::{InboundPlainMessage, OutboundOpaqueMessage, OutboundPlainMessage};
+use crate::tls::rustls::crypto::cipher::{
+    InboundOpaqueMessage, MessageDecrypter, MessageEncrypter,
+};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::log::trace;
+use crate::tls::rustls::msgs::message::{
+    InboundPlainMessage, OutboundOpaqueMessage, OutboundPlainMessage,
+};
 
 #[derive(PartialEq)]
 enum DirectionState {
@@ -78,10 +82,7 @@ impl RecordLayer {
         let want_close_before_decrypt = self.read_seq == SEQ_SOFT_LIMIT;
 
         let encrypted_len = encr.payload.len();
-        match self
-            .message_decrypter
-            .decrypt(encr, self.read_seq)
-        {
+        match self.message_decrypter.decrypt(encr, self.read_seq) {
             Ok(plaintext) => {
                 self.read_seq += 1;
                 if !self.has_decrypted {
@@ -114,7 +115,7 @@ impl RecordLayer {
         self.write_seq += 1;
         self.message_encrypter
             .encrypt(plain, seq)
-            .unwrap()
+            .expect("active record encrypter must accept bounded plaintext")
     }
 
     /// Prepare to use the given `MessageEncrypter` for future message encryption.
@@ -222,7 +223,7 @@ impl RecordLayer {
         self.read_seq
     }
 
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) fn handoff_progress(&self) -> Option<(u64, u64)> {
         if !self.has_decrypted
             || self.trial_decryption_len.is_some()
@@ -236,7 +237,7 @@ impl RecordLayer {
         Some((self.read_seq, self.write_seq))
     }
 
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) fn resume_handoff(&mut self, read: u64, write: u64) -> Option<()> {
         // Only a fresh pair of record ciphers can take over an existing stream.
         if self.read_seq != 0 || self.write_seq != 0 || self.has_decrypted {
@@ -249,8 +250,7 @@ impl RecordLayer {
     }
 
     pub(crate) fn encrypted_len(&self, payload_len: usize) -> usize {
-        self.message_encrypter
-            .encrypted_payload_len(payload_len)
+        self.message_encrypter.encrypted_payload_len(payload_len)
     }
 
     fn doing_trial_decryption(&mut self, requested: usize) -> bool {
@@ -295,7 +295,7 @@ pub(crate) enum PreEncryptAction {
 const SEQ_SOFT_LIMIT: u64 = 0xffff_ffff_ffff_0000u64;
 const SEQ_HARD_LIMIT: u64 = 0xffff_ffff_ffff_fffeu64;
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use super::*;
 
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn test_has_decrypted() {
-        use crate::{ContentType, ProtocolVersion};
+        use crate::tls::rustls::{ContentType, ProtocolVersion};
 
         struct PassThroughDecrypter;
         impl MessageDecrypter for PassThroughDecrypter {

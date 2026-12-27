@@ -1,7 +1,7 @@
 //! This module contains parameters for FFDHE named groups as defined
 //! in [RFC 7919 Appendix A](https://datatracker.ietf.org/doc/html/rfc7919#appendix-A).
 
-use crate::NamedGroup;
+use crate::tls::rustls::NamedGroup;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 /// Parameters of an FFDHE group, with Big-endian byte order
@@ -316,7 +316,7 @@ fn named_group_ffdhe_group_roundtrip() {
     for g in ffdhe_groups {
         #[allow(deprecated)]
         let roundtrip = FfdheGroup::from_named_group(g)
-            .unwrap()
+            .expect("listed group has a mapping")
             .named_group();
         assert_eq!(roundtrip, Some(g));
     }

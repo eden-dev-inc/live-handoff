@@ -9,14 +9,14 @@ use pki_types::PrivateKeyDer;
 use webpki::aws_lc_rs as webpki_algs;
 use zeroize::Zeroizing;
 
-use crate::crypto::{CryptoProvider, KeyProvider, SecureRandom, SupportedKxGroup};
-use crate::enums::SignatureScheme;
-use crate::rand::GetRandomFailed;
-use crate::sign::SigningKey;
-use crate::suites::SupportedCipherSuite;
-use crate::sync::Arc;
-use crate::webpki::WebPkiSupportedAlgorithms;
-use crate::{Error, OtherError};
+use crate::tls::rustls::crypto::{CryptoProvider, KeyProvider, SecureRandom, SupportedKxGroup};
+use crate::tls::rustls::enums::SignatureScheme;
+use crate::tls::rustls::rand::GetRandomFailed;
+use crate::tls::rustls::sign::SigningKey;
+use crate::tls::rustls::suites::SupportedCipherSuite;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::webpki::WebPkiSupportedAlgorithms;
+use crate::tls::rustls::{Error, OtherError};
 
 /// Hybrid public key encryption (HPKE).
 pub mod hpke;
@@ -33,9 +33,9 @@ pub(crate) mod hmac;
 pub(crate) mod kx;
 #[path = "../ring/quic.rs"]
 pub(crate) mod quic;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub(crate) mod ticketer;
-#[cfg(feature = "tls12")]
+#[cfg(rustls_feature = "tls12")]
 pub(crate) mod tls12;
 pub(crate) mod tls13;
 
@@ -51,7 +51,7 @@ pub fn default_provider() -> CryptoProvider {
 }
 
 fn default_kx_groups() -> Vec<&'static dyn SupportedKxGroup> {
-    #[cfg(feature = "fips")]
+    #[cfg(rustls_feature = "fips")]
     {
         DEFAULT_KX_GROUPS
             .iter()
@@ -59,7 +59,7 @@ fn default_kx_groups() -> Vec<&'static dyn SupportedKxGroup> {
             .copied()
             .collect()
     }
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     {
         DEFAULT_KX_GROUPS.to_vec()
     }
@@ -103,20 +103,20 @@ pub static DEFAULT_CIPHER_SUITES: &[SupportedCipherSuite] = &[
     // TLS1.3 suites
     tls13::TLS13_AES_256_GCM_SHA384,
     tls13::TLS13_AES_128_GCM_SHA256,
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     tls13::TLS13_CHACHA20_POLY1305_SHA256,
     // TLS1.2 suites
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-    #[cfg(all(feature = "tls12", not(feature = "fips")))]
+    #[cfg(all(rustls_feature = "tls12", not(rustls_feature = "fips")))]
     tls12::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-    #[cfg(all(feature = "tls12", not(feature = "fips")))]
+    #[cfg(all(rustls_feature = "tls12", not(rustls_feature = "fips")))]
     tls12::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 ];
 
@@ -127,23 +127,23 @@ pub static ALL_CIPHER_SUITES: &[SupportedCipherSuite] = &[
     tls13::TLS13_AES_128_GCM_SHA256,
     tls13::TLS13_CHACHA20_POLY1305_SHA256,
     // TLS1.2 suites
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     tls12::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 ];
 
 /// All defined cipher suites supported by aws-lc-rs appear in this module.
 pub mod cipher_suite {
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub use super::tls12::{
         TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
         TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -269,13 +269,13 @@ pub static ALL_KX_GROUPS: &[&dyn SupportedKxGroup] = &[
     kx_group::MLKEM1024,
 ];
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub use ticketer::Ticketer;
 
 /// Compatibility shims between ring 0.16.x and 0.17.x API
 mod ring_shim {
     use super::ring_like;
-    use crate::crypto::SharedSecret;
+    use crate::tls::rustls::crypto::SharedSecret;
 
     pub(super) fn agree_ephemeral(
         priv_key: ring_like::agreement::EphemeralPrivateKey,
@@ -293,31 +293,27 @@ pub(super) fn fips() -> bool {
 }
 
 pub(super) fn unspecified_err(_e: aws_lc_rs::error::Unspecified) -> Error {
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     {
         Error::Other(OtherError(Arc::new(_e)))
     }
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(rustls_feature = "std"))]
     {
         Error::Other(OtherError())
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::collections::HashSet;
 
-    #[cfg(feature = "fips")]
+    #[cfg(rustls_feature = "fips")]
     #[test]
     fn default_suites_are_fips() {
-        assert!(
-            super::DEFAULT_CIPHER_SUITES
-                .iter()
-                .all(|scs| scs.fips())
-        );
+        assert!(super::DEFAULT_CIPHER_SUITES.iter().all(|scs| scs.fips()));
     }
 
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     #[test]
     fn default_suites() {
         assert_eq!(super::DEFAULT_CIPHER_SUITES, super::ALL_CIPHER_SUITES);
@@ -332,9 +328,7 @@ mod tests {
                 .iter()
                 .map(|alg| {
                     (
-                        alg.public_key_alg_id()
-                            .as_ref()
-                            .to_vec(),
+                        alg.public_key_alg_id().as_ref().to_vec(),
                         alg.signature_alg_id().as_ref().to_vec(),
                     )
                 })

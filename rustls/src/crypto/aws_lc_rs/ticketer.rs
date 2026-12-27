@@ -12,13 +12,13 @@ use aws_lc_rs::{hmac, iv};
 
 use super::ring_like::rand::{SecureRandom, SystemRandom};
 use super::unspecified_err;
-use crate::error::Error;
+use crate::tls::rustls::error::Error;
 #[cfg(debug_assertions)]
-use crate::log::debug;
-use crate::polyfill::try_split_at;
-use crate::rand::GetRandomFailed;
-use crate::server::ProducesTickets;
-use crate::sync::Arc;
+use crate::tls::rustls::log::debug;
+use crate::tls::rustls::polyfill::try_split_at;
+use crate::tls::rustls::rand::GetRandomFailed;
+use crate::tls::rustls::server::ProducesTickets;
+use crate::tls::rustls::sync::Arc;
 
 /// A concrete, safe ticket creation mechanism.
 pub struct Ticketer {}
@@ -31,9 +31,9 @@ impl Ticketer {
     /// using AES 256 for encryption and HMAC-SHA256 for ciphertext authentication.
     ///
     /// [RFC 5077 §4]: https://www.rfc-editor.org/rfc/rfc5077#section-4
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub fn new() -> Result<Arc<dyn ProducesTickets>, Error> {
-        Ok(Arc::new(crate::ticketer::TicketRotator::new(
+        Ok(Arc::new(crate::tls::rustls::ticketer::TicketRotator::new(
             6 * 60 * 60,
             make_ticket_generator,
         )?))
@@ -67,8 +67,7 @@ impl Rfc5077Ticketer {
 
         // Generate a random AES 256 key to use for AES CBC encryption.
         let mut aes_key = [0u8; AES_256_KEY_LEN];
-        rand.fill(&mut aes_key)
-            .map_err(|_| GetRandomFailed)?;
+        rand.fill(&mut aes_key).map_err(|_| GetRandomFailed)?;
 
         // Convert the raw AES 256 key bytes into encrypting and decrypting keys using CBC mode and
         // PKCS#7 padding. We don't want to store just the raw key bytes as constructing the
@@ -90,8 +89,7 @@ impl Rfc5077Ticketer {
 
         // Generate a random key name.
         let mut key_name = [0u8; 16];
-        rand.fill(&mut key_name)
-            .map_err(|_| GetRandomFailed)?;
+        rand.fill(&mut key_name).map_err(|_| GetRandomFailed)?;
 
         Ok(Self {
             aes_encrypt_key,
@@ -118,10 +116,7 @@ impl ProducesTickets for Rfc5077Ticketer {
         // Encrypt the ticket state - the cipher module handles generating a random IV of
         // appropriate size, returning it in the `DecryptionContext`.
         let mut encrypted_state = Vec::from(message);
-        let dec_ctx = self
-            .aes_encrypt_key
-            .encrypt(&mut encrypted_state)
-            .ok()?;
+        let dec_ctx = self.aes_encrypt_key.encrypt(&mut encrypted_state).ok()?;
         let iv: &[u8] = (&dec_ctx).try_into().ok()?;
 
         // Produce the MAC tag over the relevant context & encrypted state.
@@ -134,11 +129,7 @@ impl ProducesTickets for Rfc5077Ticketer {
             Vec::with_capacity(self.key_name.len() + iv.len() + 2 + encrypted_state.len());
         hmac_data.extend(&self.key_name);
         hmac_data.extend(iv);
-        hmac_data.extend(
-            u16::try_from(encrypted_state.len())
-                .ok()?
-                .to_be_bytes(),
-        );
+        hmac_data.extend(u16::try_from(encrypted_state.len()).ok()?.to_be_bytes());
         hmac_data.extend(&encrypted_state);
         let tag = hmac::sign(&self.hmac_key, &hmac_data);
         let tag = tag.as_ref();
@@ -163,11 +154,7 @@ impl ProducesTickets for Rfc5077Ticketer {
     }
 
     fn decrypt(&self, ciphertext: &[u8]) -> Option<Vec<u8>> {
-        if ciphertext.len()
-            > self
-                .maximum_ciphertext_len
-                .load(Ordering::SeqCst)
-        {
+        if ciphertext.len() > self.maximum_ciphertext_len.load(Ordering::SeqCst) {
             #[cfg(debug_assertions)]
             debug!("rejected over-length ticket");
             return None;
@@ -180,11 +167,7 @@ impl ProducesTickets for Rfc5077Ticketer {
         let (iv, ciphertext) = try_split_at(ciphertext, AES_CBC_IV_LEN)?;
 
         // And finally, split the encrypted state from the tag.
-        let tag_len = self
-            .hmac_key
-            .algorithm()
-            .digest_algorithm()
-            .output_len();
+        let tag_len = self.hmac_key.algorithm().digest_algorithm().output_len();
         let (enc_state, mac) = try_split_at(ciphertext, ciphertext.len().checked_sub(tag_len)?)?;
 
         // Reconstitute the HMAC data to verify the tag.
@@ -192,11 +175,7 @@ impl ProducesTickets for Rfc5077Ticketer {
             Vec::with_capacity(alleged_key_name.len() + iv.len() + 2 + enc_state.len());
         hmac_data.extend(alleged_key_name);
         hmac_data.extend(iv);
-        hmac_data.extend(
-            u16::try_from(enc_state.len())
-                .ok()?
-                .to_be_bytes(),
-        );
+        hmac_data.extend(u16::try_from(enc_state.len()).ok()?.to_be_bytes());
         hmac_data.extend(enc_state);
         hmac::verify(&self.hmac_key, &hmac_data, mac).ok()?;
 
@@ -206,10 +185,7 @@ impl ProducesTickets for Rfc5077Ticketer {
 
         // And finally, decrypt the encrypted state.
         let mut out = Vec::from(enc_state);
-        let plaintext = self
-            .aes_decrypt_key
-            .decrypt(&mut out, dec_context)
-            .ok()?;
+        let plaintext = self.aes_decrypt_key.decrypt(&mut out, dec_context).ok()?;
 
         Some(plaintext.into())
     }
@@ -224,7 +200,7 @@ impl Debug for Rfc5077Ticketer {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use core::time::Duration;
 
@@ -262,7 +238,9 @@ mod tests {
 
     #[test]
     fn ticketrotator_switching_test() {
-        let t = Arc::new(crate::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap());
+        let t = Arc::new(
+            crate::tls::rustls::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap(),
+        );
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");
@@ -289,7 +267,8 @@ mod tests {
 
     #[test]
     fn ticketrotator_remains_usable_over_temporary_ticketer_creation_failure() {
-        let mut t = crate::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap();
+        let mut t =
+            crate::tls::rustls::ticketer::TicketRotator::new(1, make_ticket_generator).unwrap();
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");
@@ -323,7 +302,9 @@ mod tests {
     #[test]
     fn ticketswitcher_switching_test() {
         #[expect(deprecated)]
-        let t = Arc::new(crate::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap());
+        let t = Arc::new(
+            crate::tls::rustls::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap(),
+        );
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");
@@ -351,7 +332,8 @@ mod tests {
     #[test]
     fn ticketswitcher_recover_test() {
         #[expect(deprecated)]
-        let mut t = crate::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap();
+        let mut t =
+            crate::tls::rustls::ticketer::TicketSwitcher::new(1, make_ticket_generator).unwrap();
         let now = UnixTime::now();
         let cipher1 = t.encrypt(b"ticket 1").unwrap();
         assert_eq!(t.decrypt(&cipher1).unwrap(), b"ticket 1");

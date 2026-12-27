@@ -25,9 +25,9 @@ use std::prelude::v1::*;
 use pki_types::{CertificateDer, ServerName, UnixTime};
 use webpki_roots;
 
-use crate::crypto::CryptoProvider;
-use crate::verify::ServerCertVerifier;
-use crate::webpki::{RootCertStore, WebPkiServerVerifier};
+use crate::tls::rustls::crypto::CryptoProvider;
+use crate::tls::rustls::verify::ServerCertVerifier;
+use crate::tls::rustls::webpki::{RootCertStore, WebPkiServerVerifier};
 
 #[macro_rules_attribute::apply(bench_for_each_provider)]
 mod benchmarks {
@@ -205,11 +205,7 @@ struct Context {
 impl Context {
     fn new(provider: CryptoProvider, domain: &'static str, certs: &[&'static [u8]]) -> Self {
         let mut roots = RootCertStore::empty();
-        roots.extend(
-            webpki_roots::TLS_SERVER_ROOTS
-                .iter()
-                .cloned(),
-        );
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         Self {
             server_name: domain.try_into().unwrap(),
             chain: certs

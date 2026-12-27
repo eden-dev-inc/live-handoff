@@ -1,7 +1,7 @@
 //! Shared worker identities and ownership decisions for Linux TLS upgrades.
 //!
-//! Start with the [inbound server](crate::server::handoff) or
-//! [outbound client](crate::client::handoff). Both use the same pre-commit
+//! Start with the [inbound server](crate::tls::rustls::server::handoff) or
+//! [outbound client](crate::tls::rustls::client::handoff). Both use the same pre-commit
 //! [refusal](Refused) and [prepared owner](Prepared) semantics. Before
 //! preparing, finish or separately park application work. [BufferSizes]
 //! covers only the queues that rustls owns.
@@ -13,20 +13,20 @@ use core::time::Duration;
 use std::io;
 use std::time::Instant;
 
-use crate::sync::Arc;
+use crate::tls::rustls::sync::Arc;
 
 use zeroize::Zeroize;
 
-use crate::common_state::HandshakeKind;
-use crate::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
-use crate::{CommonState, ProtocolVersion, ServerConnection, SupportedCipherSuite};
+use crate::tls::rustls::common_state::HandshakeKind;
+use crate::tls::rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
+use crate::tls::rustls::{CommonState, ProtocolVersion, ServerConnection, SupportedCipherSuite};
 
 mod activation;
 pub(crate) mod buffers;
 mod channel;
 pub use buffers::BufferSizes;
 pub(crate) mod state;
-#[cfg(all(test, not(feature = "fips")))]
+#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
 pub(crate) mod test;
 
 pub(crate) use channel::{Channel, TransportKey, cookie, digest};
@@ -38,7 +38,7 @@ pub(crate) struct TransferBuffer<const N: usize>(pub(crate) [u8; N]);
 impl<const N: usize> Drop for TransferBuffer<N> {
     fn drop(&mut self) {
         self.0.zeroize();
-        #[cfg(all(test, not(feature = "fips")))]
+        #[cfg(all(rustls_test, not(rustls_feature = "fips")))]
         {
             assert!(self.0.iter().all(|byte| *byte == 0));
             CLEARED.with(|count| count.set(count.get() + 1));
@@ -46,7 +46,7 @@ impl<const N: usize> Drop for TransferBuffer<N> {
     }
 }
 
-#[cfg(all(test, not(feature = "fips")))]
+#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
 std::thread_local! {
     pub(crate) static CLEARED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
@@ -220,9 +220,7 @@ pub(crate) fn supported(suite: SupportedCipherSuite) -> bool {
 pub(crate) fn established(conn: &CommonState) -> bool {
     conn.protocol_version() == Some(ProtocolVersion::TLSv1_3)
         && conn.handshake_kind() == Some(HandshakeKind::Full)
-        && conn
-            .negotiated_cipher_suite()
-            .is_some_and(supported)
+        && conn.negotiated_cipher_suite().is_some_and(supported)
         && !conn.is_handshaking()
 }
 
@@ -299,10 +297,9 @@ impl<T> Prepared<T> {
     /// Exit the source process immediately after success. On error the commit
     /// may have reached the successor. Fail closed and never restart the source.
     pub fn commit(mut self) -> Result<(), Error> {
-        self.measurements
-            .measure(Phase::Commit, || {
-                drop(self.owner);
-                self.channel.commit()
-            })
+        self.measurements.measure(Phase::Commit, || {
+            drop(self.owner);
+            self.channel.commit()
+        })
     }
 }

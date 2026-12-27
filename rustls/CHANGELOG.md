@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## Standalone package history
+
+Starting with Live Handoff 0.6.0 this source is an embedded module. See the [main changelog](../CHANGELOG.md) for subsequent changes.
 
 ### 0.1.3
 

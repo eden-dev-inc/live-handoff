@@ -1,21 +1,21 @@
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use core::fmt::Debug;
 
 /// This module contains optional APIs for implementing QUIC TLS.
-use crate::common_state::Side;
-use crate::crypto::cipher::{AeadKey, Iv};
-use crate::crypto::tls13::{Hkdf, HkdfExpander, OkmBlock};
-use crate::enums::AlertDescription;
-use crate::error::Error;
-use crate::tls13::Tls13CipherSuite;
-use crate::tls13::key_schedule::{
+use crate::tls::rustls::common_state::Side;
+use crate::tls::rustls::crypto::cipher::{AeadKey, Iv};
+use crate::tls::rustls::crypto::tls13::{Hkdf, HkdfExpander, OkmBlock};
+use crate::tls::rustls::enums::AlertDescription;
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::tls13::Tls13CipherSuite;
+use crate::tls::rustls::tls13::key_schedule::{
     hkdf_expand_label, hkdf_expand_label_aead_key, hkdf_expand_label_block,
 };
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 mod connection {
     use alloc::vec::Vec;
     use core::fmt::{self, Debug};
@@ -24,20 +24,20 @@ mod connection {
     use pki_types::ServerName;
 
     use super::{DirectionalKeys, KeyChange, Space, Version};
-    use crate::client::{ClientConfig, ClientConnectionData};
-    use crate::common_state::{CommonState, DEFAULT_BUFFER_LIMIT, Protocol};
-    use crate::conn::{ConnectionCore, SideData};
-    use crate::enums::{AlertDescription, ContentType, ProtocolVersion};
-    use crate::error::{Error, PeerMisbehaved};
-    use crate::msgs::base::Payload;
-    use crate::msgs::deframer::buffers::{DeframerVecBuffer, Locator};
-    use crate::msgs::handshake::{
+    use crate::tls::rustls::client::{ClientConfig, ClientConnectionData};
+    use crate::tls::rustls::common_state::{CommonState, DEFAULT_BUFFER_LIMIT, Protocol};
+    use crate::tls::rustls::conn::{ConnectionCore, SideData};
+    use crate::tls::rustls::enums::{AlertDescription, ContentType, ProtocolVersion};
+    use crate::tls::rustls::error::{Error, PeerMisbehaved};
+    use crate::tls::rustls::msgs::base::Payload;
+    use crate::tls::rustls::msgs::deframer::buffers::{DeframerVecBuffer, Locator};
+    use crate::tls::rustls::msgs::handshake::{
         ClientExtensionsInput, ServerExtensionsInput, TransportParameters,
     };
-    use crate::msgs::message::InboundPlainMessage;
-    use crate::server::{ServerConfig, ServerConnectionData};
-    use crate::sync::Arc;
-    use crate::vecbuf::ChunkVecBuffer;
+    use crate::tls::rustls::msgs::message::InboundPlainMessage;
+    use crate::tls::rustls::server::{ServerConfig, ServerConnectionData};
+    use crate::tls::rustls::sync::Arc;
+    use crate::tls::rustls::vecbuf::ChunkVecBuffer;
 
     /// A QUIC client or server connection.
     #[derive(Debug)]
@@ -135,12 +135,8 @@ mod connection {
             context: Option<&[u8]>,
         ) -> Result<T, Error> {
             match self {
-                Self::Client(conn) => conn
-                    .core
-                    .export_keying_material(output, label, context),
-                Self::Server(conn) => conn
-                    .core
-                    .export_keying_material(output, label, context),
+                Self::Client(conn) => conn.core.export_keying_material(output, label, context),
+                Self::Server(conn) => conn.core.export_keying_material(output, label, context),
             }
         }
     }
@@ -247,8 +243,7 @@ mod connection {
 
     impl Debug for ClientConnection {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_struct("quic::ClientConnection")
-                .finish()
+            f.debug_struct("quic::ClientConnection").finish()
         }
     }
 
@@ -333,8 +328,7 @@ mod connection {
 
     impl Debug for ServerConnection {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_struct("quic::ServerConnection")
-                .finish()
+            f.debug_struct("quic::ServerConnection").finish()
         }
     }
 
@@ -379,11 +373,7 @@ mod connection {
             Some(DirectionalKeys::new(
                 suite,
                 suite.quic?,
-                self.core
-                    .common_state
-                    .quic
-                    .early_secret
-                    .as_ref()?,
+                self.core.common_state.quic.early_secret.as_ref()?,
                 self.core.common_state.quic.version,
             ))
         }
@@ -450,10 +440,7 @@ mod connection {
         ///
         /// When this returns `Some(_)`, the new keys must be used for future handshake data.
         pub fn write_hs(&mut self, buf: &mut Vec<u8>) -> Option<KeyChange> {
-            self.core
-                .common_state
-                .quic
-                .write_hs(buf)
+            self.core.common_state.quic.write_hs(buf)
         }
 
         /// Emit the TLS description code of a fatal alert, if one has arisen.
@@ -490,7 +477,7 @@ mod connection {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub use connection::{ClientConnection, Connection, ConnectionCommon, ServerConnection};
 
 #[derive(Default)]
@@ -503,21 +490,21 @@ pub(crate) struct Quic {
     pub(crate) hs_secrets: Option<Secrets>,
     pub(crate) traffic_secrets: Option<Secrets>,
     /// Whether keys derived from traffic_secrets have been passed to the QUIC implementation
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub(crate) returned_traffic_keys: bool,
     pub(crate) version: Version,
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl Quic {
     pub(crate) fn write_hs(&mut self, buf: &mut Vec<u8>) -> Option<KeyChange> {
         while let Some((_, msg)) = self.hs_queue.pop_front() {
             buf.extend_from_slice(&msg);
-            if let Some(&(true, _)) = self.hs_queue.front() {
-                if self.hs_secrets.is_some() {
-                    // Allow the caller to switch keys before proceeding.
-                    break;
-                }
+            if let Some(&(true, _)) = self.hs_queue.front()
+                && self.hs_secrets.is_some()
+            {
+                // Allow the caller to switch keys before proceeding.
+                break;
             }
         }
 
@@ -527,16 +514,16 @@ impl Quic {
             });
         }
 
-        if let Some(mut secrets) = self.traffic_secrets.take() {
-            if !self.returned_traffic_keys {
-                self.returned_traffic_keys = true;
-                let keys = Keys::new(&secrets);
-                secrets.update();
-                return Some(KeyChange::OneRtt {
-                    keys,
-                    next: secrets,
-                });
-            }
+        if let Some(mut secrets) = self.traffic_secrets.take()
+            && !self.returned_traffic_keys
+        {
+            self.returned_traffic_keys = true;
+            let keys = Keys::new(&secrets);
+            secrets.update();
+            return Some(KeyChange::OneRtt {
+                keys,
+                next: secrets,
+            });
         }
 
         None
@@ -819,7 +806,7 @@ pub trait PacketKey: Send + Sync {
     /// This is to be set on the assumption that messages are maximally sized --
     /// 2 ** 16. For non-QUIC TCP connections see [`CipherSuiteCommon::confidentiality_limit`][csc-limit].
     ///
-    /// [csc-limit]: crate::crypto::CipherSuiteCommon::confidentiality_limit
+    /// [csc-limit]: crate::tls::rustls::crypto::CipherSuiteCommon::confidentiality_limit
     fn confidentiality_limit(&self) -> u64;
 
     /// Number of QUIC messages that can be safely decrypted with a single key of this type
@@ -884,8 +871,7 @@ impl<'a> KeyBuilder<'a> {
 
         let packet_iv =
             hkdf_expand_label(self.expander.as_ref(), self.version.packet_iv_label(), &[]);
-        self.alg
-            .packet_key(packet_key, packet_iv)
+        self.alg.packet_key(packet_key, packet_iv)
     }
 
     /// Derive header protection keys
@@ -896,8 +882,7 @@ impl<'a> KeyBuilder<'a> {
             self.version.header_key_label(),
             &[],
         );
-        self.alg
-            .header_protection_key(header_key)
+        self.alg.header_protection_key(header_key)
     }
 }
 
@@ -1075,12 +1060,12 @@ pub enum Space {
     ApplicationData,
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::prelude::v1::*;
 
     use super::PacketKey;
-    use crate::quic::HeaderProtectionKey;
+    use crate::tls::rustls::quic::HeaderProtectionKey;
 
     #[test]
     fn auto_traits() {

@@ -5,21 +5,21 @@
 /// The selected provider module is bound as `provider`; you can rely on this
 /// having the union of the items common to the `crypto::ring` and
 /// `crypto::aws_lc_rs` modules.
-#[cfg(test)]
+#[cfg(rustls_test)]
 macro_rules! test_for_each_provider {
     ($($tt:tt)+) => {
-        #[cfg(feature = "ring")]
+        #[cfg(rustls_feature = "ring")]
         #[allow(deprecated)]
         mod test_with_ring {
-            use crate::crypto::ring as provider;
+            use crate::tls::rustls::crypto::ring as provider;
             #[allow(unused_imports)]
             use super::*;
             $($tt)+
         }
 
-        #[cfg(feature = "aws_lc_rs")]
+        #[cfg(rustls_feature = "aws_lc_rs")]
         mod test_with_aws_lc_rs {
-            use crate::crypto::aws_lc_rs as provider;
+            use crate::tls::rustls::crypto::aws_lc_rs as provider;
             #[allow(unused_imports)]
             use super::*;
             $($tt)+
@@ -35,18 +35,18 @@ macro_rules! test_for_each_provider {
 #[cfg(bench)]
 macro_rules! bench_for_each_provider {
     ($($tt:tt)+) => {
-        #[cfg(feature = "ring")]
+        #[cfg(rustls_feature = "ring")]
         #[allow(deprecated)]
         mod bench_with_ring {
-            use crate::crypto::ring as provider;
+            use crate::tls::rustls::crypto::ring as provider;
             #[allow(unused_imports)]
             use super::*;
             $($tt)+
         }
 
-        #[cfg(feature = "aws_lc_rs")]
+        #[cfg(rustls_feature = "aws_lc_rs")]
         mod bench_with_aws_lc_rs {
-            use crate::crypto::aws_lc_rs as provider;
+            use crate::tls::rustls::crypto::aws_lc_rs as provider;
             #[allow(unused_imports)]
             use super::*;
             $($tt)+
@@ -54,7 +54,7 @@ macro_rules! bench_for_each_provider {
     };
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     #[test]
@@ -63,7 +63,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, bench))]
+#[cfg(all(rustls_test, bench))]
 #[macro_rules_attribute::apply(bench_for_each_provider)]
 mod benchmarks {
     #[bench]

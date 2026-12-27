@@ -1,7 +1,7 @@
 use core::ops::{Deref, DerefMut};
 use std::io::{BufRead, ErrorKind, IoSlice, Read, Result, Write};
 
-use crate::conn::{ConnectionCommon, SideData};
+use crate::tls::rustls::conn::{ConnectionCommon, SideData};
 
 /// This type implements `io::Read` and `io::Write`, encapsulating
 /// a Connection `C` and an underlying transport `T`, such as a socket.
@@ -138,10 +138,7 @@ where
     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> Result<usize> {
         self.complete_prior_io()?;
 
-        let len = self
-            .conn
-            .writer()
-            .write_vectored(bufs)?;
+        let len = self.conn.writer().write_vectored(bufs)?;
 
         // Try to write the underlying transport here, but don't let
         // any errors mask the fact we've consumed `len` bytes.
@@ -281,13 +278,13 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::net::TcpStream;
 
     use super::{Stream, StreamOwned};
-    use crate::client::ClientConnection;
-    use crate::server::ServerConnection;
+    use crate::tls::rustls::client::ClientConnection;
+    use crate::tls::rustls::server::ServerConnection;
 
     #[test]
     fn stream_can_be_created_for_connection_and_tcpstream() {

@@ -2,21 +2,23 @@ use alloc::boxed::Box;
 
 use aws_lc_rs::{aead, tls_prf};
 
-use crate::crypto::cipher::{
+use crate::tls::rustls::crypto::cipher::{
     AeadKey, InboundOpaqueMessage, Iv, KeyBlockShape, MessageDecrypter, MessageEncrypter,
     NONCE_LEN, Nonce, Tls12AeadAlgorithm, UnsupportedOperationError, make_tls12_aad,
 };
-use crate::crypto::tls12::Prf;
-use crate::crypto::{ActiveKeyExchange, KeyExchangeAlgorithm};
-use crate::enums::{CipherSuite, SignatureScheme};
-use crate::error::Error;
-use crate::msgs::fragmenter::MAX_FRAGMENT_LEN;
-use crate::msgs::message::{
+use crate::tls::rustls::crypto::tls12::Prf;
+use crate::tls::rustls::crypto::{ActiveKeyExchange, KeyExchangeAlgorithm};
+use crate::tls::rustls::enums::{CipherSuite, SignatureScheme};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::msgs::fragmenter::MAX_FRAGMENT_LEN;
+use crate::tls::rustls::msgs::message::{
     InboundPlainMessage, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
 };
-use crate::suites::{CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite};
-use crate::tls12::Tls12CipherSuite;
-use crate::version::TLS12;
+use crate::tls::rustls::suites::{
+    CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite,
+};
+use crate::tls::rustls::tls12::Tls12CipherSuite;
+use crate::tls::rustls::version::TLS12;
 
 /// The TLS1.2 ciphersuite TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256.
 pub static TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =

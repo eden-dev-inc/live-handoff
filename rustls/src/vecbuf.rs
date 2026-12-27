@@ -1,13 +1,13 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::{cmp, mem};
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use std::io;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use std::io::Read;
 
-#[cfg(feature = "std")]
-use crate::msgs::message::OutboundChunks;
+#[cfg(rustls_feature = "std")]
+use crate::tls::rustls::msgs::message::OutboundChunks;
 
 /// This is a byte buffer that is built from a deque of byte vectors.
 ///
@@ -60,7 +60,7 @@ impl ChunkVecBuffer {
     }
 
     /// Copy only the unconsumed suffix, without moving the live cursor.
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) fn copy_pending(&self, out: &mut Vec<u8>) {
         let mut offset = self.prefix_used;
         for chunk in &self.chunks {
@@ -129,13 +129,11 @@ impl ChunkVecBuffer {
 
     /// Inspect the first chunk from this object.
     pub(crate) fn peek(&self) -> Option<&[u8]> {
-        self.chunks
-            .front()
-            .map(|ch| ch.as_slice())
+        self.chunks.front().map(|ch| ch.as_slice())
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl ChunkVecBuffer {
     pub(crate) fn is_full(&self) -> bool {
         self.limit
@@ -170,10 +168,7 @@ impl ChunkVecBuffer {
         // this backs (infallible) `BufRead::consume`, where `used` is
         // user-supplied.
         assert!(
-            used <= self
-                .chunk()
-                .map(|ch| ch.len())
-                .unwrap_or_default(),
+            used <= self.chunk().map(|ch| ch.len()).unwrap_or_default(),
             "illegal `BufRead::consume` usage",
         );
         self.consume(used);
@@ -233,13 +228,11 @@ impl ChunkVecBuffer {
 
     /// Returns the first contiguous chunk of data, or None if empty.
     pub(crate) fn chunk(&self) -> Option<&[u8]> {
-        self.chunks
-            .front()
-            .map(|chunk| &chunk[self.prefix_used..])
+        self.chunks.front().map(|chunk| &chunk[self.prefix_used..])
     }
 }
 
-#[cfg(all(test, feature = "std"))]
+#[cfg(all(rustls_test, rustls_feature = "std"))]
 mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
@@ -275,10 +268,7 @@ mod tests {
 
     #[test]
     fn every_possible_chunk_interleaving() {
-        let input = (0..=0xffu8)
-            .cycle()
-            .take(4096)
-            .collect::<Vec<u8>>();
+        let input = (0..=0xffu8).cycle().take(4096).collect::<Vec<u8>>();
 
         for input_chunk_len in 1..64usize {
             for output_chunk_len in 1..65usize {

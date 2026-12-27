@@ -5,9 +5,9 @@ use core::marker::PhantomData;
 use pki_types::CertificateDer;
 use zeroize::Zeroize;
 
-use crate::error::InvalidMessage;
-use crate::msgs::codec;
-use crate::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::error::InvalidMessage;
+use crate::tls::rustls::msgs::codec;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
 
 /// An externally length'd payload
 #[derive(Clone, Eq, PartialEq)]

@@ -1,11 +1,11 @@
-use crate::enums::{AlertDescription, ContentType, HandshakeType, ProtocolVersion};
-use crate::error::InvalidMessage;
-use crate::msgs::alert::AlertMessagePayload;
-use crate::msgs::base::Payload;
-use crate::msgs::ccs::ChangeCipherSpecPayload;
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::enums::{AlertLevel, KeyUpdateRequest};
-use crate::msgs::handshake::{HandshakeMessagePayload, HandshakePayload};
+use crate::tls::rustls::enums::{AlertDescription, ContentType, HandshakeType, ProtocolVersion};
+use crate::tls::rustls::error::InvalidMessage;
+use crate::tls::rustls::msgs::alert::AlertMessagePayload;
+use crate::tls::rustls::msgs::base::Payload;
+use crate::tls::rustls::msgs::ccs::ChangeCipherSpecPayload;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::enums::{AlertLevel, KeyUpdateRequest};
+use crate::tls::rustls::msgs::handshake::{HandshakeMessagePayload, HandshakePayload};
 
 mod inbound;
 pub use inbound::{BorrowedPayload, InboundOpaqueMessage, InboundPlainMessage};
@@ -196,7 +196,7 @@ impl Message<'_> {
         }
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub(crate) fn into_owned(self) -> Message<'static> {
         let Self { version, payload } = self;
         Message {
@@ -205,11 +205,9 @@ impl Message<'_> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(rustls_test)]
     pub(crate) fn into_wire_bytes(self) -> Vec<u8> {
-        PlainMessage::from(self)
-            .into_unencrypted_opaque()
-            .encode()
+        PlainMessage::from(self).into_unencrypted_opaque().encode()
     }
 }
 
@@ -258,5 +256,5 @@ pub(crate) const HEADER_SIZE: usize = 1 + 2 + 2;
 const MAX_PAYLOAD: u16 = 16_384 + 2048;
 
 /// Maximum on-the-wire message size.
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub(crate) const MAX_WIRE_SIZE: usize = MAX_PAYLOAD as usize + HEADER_SIZE;

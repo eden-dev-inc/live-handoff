@@ -9,37 +9,37 @@ use aws_lc_rs::digest::{SHA256_OUTPUT_LEN, SHA384_OUTPUT_LEN, SHA512_OUTPUT_LEN}
 use aws_lc_rs::encoding::{AsBigEndian, Curve25519SeedBin, EcPrivateKeyBin};
 use zeroize::Zeroize;
 
-use crate::crypto::aws_lc_rs::hmac::{HMAC_SHA256, HMAC_SHA384, HMAC_SHA512};
-use crate::crypto::aws_lc_rs::unspecified_err;
-use crate::crypto::hpke::{
+use crate::tls::rustls::crypto::aws_lc_rs::hmac::{HMAC_SHA256, HMAC_SHA384, HMAC_SHA512};
+use crate::tls::rustls::crypto::aws_lc_rs::unspecified_err;
+use crate::tls::rustls::crypto::hpke::{
     EncapsulatedSecret, Hpke, HpkeOpener, HpkePrivateKey, HpkePublicKey, HpkeSealer, HpkeSuite,
 };
-use crate::crypto::tls13::{HkdfExpander, HkdfPrkExtract, HkdfUsingHmac, expand};
-use crate::msgs::enums::{HpkeAead, HpkeKdf, HpkeKem};
-use crate::msgs::handshake::HpkeSymmetricCipherSuite;
-#[cfg(feature = "std")]
-use crate::sync::Arc;
-use crate::{Error, OtherError};
+use crate::tls::rustls::crypto::tls13::{HkdfExpander, HkdfPrkExtract, HkdfUsingHmac, expand};
+use crate::tls::rustls::msgs::enums::{HpkeAead, HpkeKdf, HpkeKem};
+use crate::tls::rustls::msgs::handshake::HpkeSymmetricCipherSuite;
+#[cfg(rustls_feature = "std")]
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::{Error, OtherError};
 
 /// Default [RFC 9180] Hybrid Public Key Encryption (HPKE) suites supported by aws-lc-rs cryptography.
 pub static ALL_SUPPORTED_SUITES: &[&dyn Hpke] = &[
     DH_KEM_P256_HKDF_SHA256_AES_128,
     DH_KEM_P256_HKDF_SHA256_AES_256,
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     DH_KEM_P256_HKDF_SHA256_CHACHA20_POLY1305,
     DH_KEM_P384_HKDF_SHA384_AES_128,
     DH_KEM_P384_HKDF_SHA384_AES_256,
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     DH_KEM_P384_HKDF_SHA384_CHACHA20_POLY1305,
     DH_KEM_P521_HKDF_SHA512_AES_128,
     DH_KEM_P521_HKDF_SHA512_AES_256,
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     DH_KEM_P521_HKDF_SHA512_CHACHA20_POLY1305,
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     DH_KEM_X25519_HKDF_SHA256_AES_128,
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     DH_KEM_X25519_HKDF_SHA256_AES_256,
-    #[cfg(not(feature = "fips"))]
+    #[cfg(not(rustls_feature = "fips"))]
     DH_KEM_X25519_HKDF_SHA256_CHACHA20_POLY1305,
 ];
 
@@ -415,16 +415,14 @@ impl<const KEY_SIZE: usize, const KDF_SIZE: usize> Sealer<KEY_SIZE, KDF_SIZE> {
 
     /// A **test only** constructor that uses a pre-specified ephemeral agreement private key
     /// instead of one that is randomly generated.
-    #[cfg(test)]
+    #[cfg(rustls_test)]
     fn test_only_new(
         suite: &HpkeAwsLcRs<KEY_SIZE, KDF_SIZE>,
         info: &[u8],
         pub_key: &HpkePublicKey,
         sk_e: &[u8],
     ) -> Result<(EncapsulatedSecret, Self), Error> {
-        let (shared_secret, enc) = suite
-            .dh_kem
-            .test_only_encap(pub_key, sk_e)?;
+        let (shared_secret, enc) = suite.dh_kem.test_only_encap(pub_key, sk_e)?;
         let key_schedule = suite.key_schedule(shared_secret, info)?;
         Ok((enc, Self { key_schedule }))
     }
@@ -552,7 +550,7 @@ impl<const KDF_SIZE: usize> DhKem<KDF_SIZE> {
 
     /// A test-only encap operation that uses a fixed `test_only_ske` instead of generating
     /// one randomly.
-    #[cfg(test)]
+    #[cfg(rustls_test)]
     fn test_only_encap(
         &self,
         recipient: &HpkePublicKey,
@@ -580,9 +578,7 @@ impl<const KDF_SIZE: usize> DhKem<KDF_SIZE> {
         //   shared_secret = ExtractAndExpand(dh, kem_context)
         //   return shared_secret, enc
 
-        let enc = sk_e
-            .compute_public_key()
-            .map_err(unspecified_err)?;
+        let enc = sk_e.compute_public_key().map_err(unspecified_err)?;
         let pk_r = agreement::UnparsedPublicKey::new(self.agreement_algorithm, &recipient.0);
         let kem_context = [enc.as_ref(), pk_r.bytes()].concat();
 
@@ -621,9 +617,7 @@ impl<const KDF_SIZE: usize> DhKem<KDF_SIZE> {
             recipient.secret_bytes(),
         )
         .map_err(key_rejected_err)?;
-        let pk_rm = sk_r
-            .compute_public_key()
-            .map_err(unspecified_err)?;
+        let pk_rm = sk_r.compute_public_key().map_err(unspecified_err)?;
         let kem_context = [&enc.0, pk_rm.as_ref()].concat();
 
         let shared_secret = agreement::agree(&sk_r, pk_e, aws_lc_rs::error::Unspecified, |dh| {
@@ -696,9 +690,8 @@ fn generate_p_curve_key_pair(
     // will panic for this algorithm.
     debug_assert_ne!(alg, &agreement::X25519);
     let (public_key, private_key) = generate_key_pair(alg)?;
-    let raw_private_key: EcPrivateKeyBin<'_> = private_key
-        .as_be_bytes()
-        .map_err(unspecified_err)?;
+    let raw_private_key: EcPrivateKeyBin<'_> =
+        private_key.as_be_bytes().map_err(unspecified_err)?;
     Ok((
         public_key,
         HpkePrivateKey::from(raw_private_key.as_ref().to_vec()),
@@ -713,9 +706,8 @@ fn generate_p_curve_key_pair(
 /// For generating P-256, P-384 and P-512 keys see [`generate_p_curve_key_pair`].
 fn generate_x25519_key_pair() -> Result<(HpkePublicKey, HpkePrivateKey), Error> {
     let (public_key, private_key) = generate_key_pair(&agreement::X25519)?;
-    let raw_private_key: Curve25519SeedBin<'_> = private_key
-        .as_be_bytes()
-        .map_err(unspecified_err)?;
+    let raw_private_key: Curve25519SeedBin<'_> =
+        private_key.as_be_bytes().map_err(unspecified_err)?;
     Ok((
         public_key,
         HpkePrivateKey::from(raw_private_key.as_ref().to_vec()),
@@ -928,11 +920,11 @@ impl<const KDF_LEN: usize> Drop for KemSharedSecret<KDF_LEN> {
 }
 
 fn key_rejected_err(_e: aws_lc_rs::error::KeyRejected) -> Error {
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     {
         Error::Other(OtherError(Arc::new(_e)))
     }
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(rustls_feature = "std"))]
     {
         Error::Other(OtherError())
     }
@@ -946,7 +938,7 @@ static RING_HKDF_HMAC_SHA256: &HkdfUsingHmac<'static> = &HkdfUsingHmac(&HMAC_SHA
 static RING_HKDF_HMAC_SHA384: &HkdfUsingHmac<'static> = &HkdfUsingHmac(&HMAC_SHA384);
 static RING_HKDF_HMAC_SHA512: &HkdfUsingHmac<'static> = &HkdfUsingHmac(&HMAC_SHA512);
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use alloc::{format, vec};
 
@@ -981,9 +973,7 @@ mod tests {
             let ct = sealer.seal(aad, pt).unwrap();
 
             // We should be able to set up an opener.
-            let mut opener = suite
-                .setup_opener(&enc, info, &sk)
-                .unwrap();
+            let mut opener = suite.setup_opener(&enc, info, &sk).unwrap();
             _ = format!("{opener:?}"); // Opener should be Debug.
 
             // Setting up an opener with an invalid private key should fail.
@@ -1009,7 +999,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "fips"))] // Ensure all supported suites are available to test.
+    #[cfg(not(rustls_feature = "fips"))] // Ensure all supported suites are available to rustls_test.
     #[test]
     fn test_fips() {
         let testcases: &[(&dyn Hpke, bool)] = &[
@@ -1038,19 +1028,11 @@ mod tests {
     fn failed_open_does_not_consume_sequence() {
         for suite in ALL_SUPPORTED_SUITES {
             let (pk, sk) = suite.generate_key_pair().unwrap();
-            let (enc, mut sealer) = suite
-                .setup_sealer(b"example", &pk)
-                .unwrap();
-            let ct0 = sealer
-                .seal(b"aad", b"message 0")
-                .unwrap();
-            let ct1 = sealer
-                .seal(b"aad", b"message 1")
-                .unwrap();
+            let (enc, mut sealer) = suite.setup_sealer(b"example", &pk).unwrap();
+            let ct0 = sealer.seal(b"aad", b"message 0").unwrap();
+            let ct1 = sealer.seal(b"aad", b"message 1").unwrap();
 
-            let mut opener = suite
-                .setup_opener(&enc, b"example", &sk)
-                .unwrap();
+            let mut opener = suite.setup_opener(&enc, b"example", &sk).unwrap();
             assert!(opener.open(b"wrong aad", &ct0).is_err());
             assert_eq!(opener.open(b"aad", &ct0).unwrap(), b"message 0");
             assert_eq!(opener.open(b"aad", &ct1).unwrap(), b"message 1");
@@ -1058,7 +1040,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod rfc_tests {
     use alloc::string::String;
     use std::fs::File;
@@ -1086,14 +1068,10 @@ mod rfc_tests {
             let info = hex::decode(vec.info).unwrap();
             let expected_enc = hex::decode(vec.enc).unwrap();
 
-            let (enc, mut sealer) = hpke
-                .setup_test_sealer(&info, &pk_r, &sk_em)
-                .unwrap();
+            let (enc, mut sealer) = hpke.setup_test_sealer(&info, &pk_r, &sk_em).unwrap();
             assert_eq!(enc.0, expected_enc);
 
-            let mut opener = hpke
-                .setup_opener(&enc, &info, &sk_r)
-                .unwrap();
+            let mut opener = hpke.setup_opener(&enc, &info, &sk_r).unwrap();
 
             for test_encryption in vec.encryptions {
                 let aad = hex::decode(test_encryption.aad).unwrap();
@@ -1133,21 +1111,21 @@ mod rfc_tests {
     static TEST_SUITES: &[&dyn TestHpke] = &[
         DH_KEM_P256_HKDF_SHA256_AES_128,
         DH_KEM_P256_HKDF_SHA256_AES_256,
-        #[cfg(not(feature = "fips"))]
+        #[cfg(not(rustls_feature = "fips"))]
         DH_KEM_P256_HKDF_SHA256_CHACHA20_POLY1305,
         DH_KEM_P384_HKDF_SHA384_AES_128,
         DH_KEM_P384_HKDF_SHA384_AES_256,
-        #[cfg(not(feature = "fips"))]
+        #[cfg(not(rustls_feature = "fips"))]
         DH_KEM_P384_HKDF_SHA384_CHACHA20_POLY1305,
         DH_KEM_P521_HKDF_SHA512_AES_128,
         DH_KEM_P521_HKDF_SHA512_AES_256,
-        #[cfg(not(feature = "fips"))]
+        #[cfg(not(rustls_feature = "fips"))]
         DH_KEM_P521_HKDF_SHA512_CHACHA20_POLY1305,
-        #[cfg(not(feature = "fips"))]
+        #[cfg(not(rustls_feature = "fips"))]
         DH_KEM_X25519_HKDF_SHA256_AES_128,
-        #[cfg(not(feature = "fips"))]
+        #[cfg(not(rustls_feature = "fips"))]
         DH_KEM_X25519_HKDF_SHA256_AES_256,
-        #[cfg(not(feature = "fips"))]
+        #[cfg(not(rustls_feature = "fips"))]
         DH_KEM_X25519_HKDF_SHA256_CHACHA20_POLY1305,
     ];
 
@@ -1199,10 +1177,7 @@ mod rfc_tests {
             suite: HpkeSuite,
             supported: &[&'static dyn TestHpke],
         ) -> Option<&'static dyn TestHpke> {
-            supported
-                .iter()
-                .find(|s| s.suite() == suite)
-                .copied()
+            supported.iter().find(|s| s.suite() == suite).copied()
         }
     }
 

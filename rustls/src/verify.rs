@@ -3,11 +3,11 @@ use core::fmt::Debug;
 
 use pki_types::{CertificateDer, ServerName, UnixTime};
 
-use crate::enums::SignatureScheme;
-use crate::error::{Error, InvalidMessage};
-use crate::msgs::base::PayloadU16;
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::handshake::DistinguishedName;
+use crate::tls::rustls::enums::SignatureScheme;
+use crate::tls::rustls::error::{Error, InvalidMessage};
+use crate::tls::rustls::msgs::base::PayloadU16;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::handshake::DistinguishedName;
 
 // Marker types.  These are used to bind the fact some verification
 // (certificate chain or handshake signature) has taken place into
@@ -79,7 +79,7 @@ pub trait ServerCertVerifier: Debug + Send + Sync {
     /// [`Error::InvalidCertificate`] containing [`CertificateError::BadEncoding`] when these cases are encountered.
     ///
     /// [Certificate]: https://datatracker.ietf.org/doc/html/rfc8446#section-4.4.2
-    /// [`CertificateError::BadEncoding`]: crate::error::CertificateError::BadEncoding
+    /// [`CertificateError::BadEncoding`]: crate::tls::rustls::error::CertificateError::BadEncoding
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -215,7 +215,7 @@ pub trait ClientCertVerifier: Debug + Send + Sync {
     /// an [InvalidCertificate] error with the [BadEncoding] variant when these cases are encountered.
     ///
     /// [InvalidCertificate]: Error#variant.InvalidCertificate
-    /// [BadEncoding]: crate::CertificateError#variant.BadEncoding
+    /// [BadEncoding]: crate::tls::rustls::CertificateError#variant.BadEncoding
     fn verify_client_cert(
         &self,
         end_entity: &CertificateDer<'_>,

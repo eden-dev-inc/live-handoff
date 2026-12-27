@@ -5,20 +5,22 @@ use webpki::{CertRevocationList, ExpirationPolicy, RevocationCheckDepth, Unknown
 
 use super::{VerifierBuilderError, pki_error};
 #[cfg(doc)]
-use crate::ConfigBuilder;
+use crate::tls::rustls::ConfigBuilder;
 #[cfg(doc)]
-use crate::crypto;
-use crate::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
+use crate::tls::rustls::crypto;
+use crate::tls::rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 #[cfg(doc)]
-use crate::server::ServerConfig;
-use crate::sync::Arc;
-use crate::verify::{
+use crate::tls::rustls::server::ServerConfig;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::verify::{
     ClientCertVerified, ClientCertVerifier, DigitallySignedStruct, HandshakeSignatureValid,
     NoClientAuth,
 };
-use crate::webpki::parse_crls;
-use crate::webpki::verify::{ParsedCertificate, verify_tls12_signature, verify_tls13_signature};
-use crate::{DistinguishedName, Error, RootCertStore, SignatureScheme};
+use crate::tls::rustls::webpki::parse_crls;
+use crate::tls::rustls::webpki::verify::{
+    ParsedCertificate, verify_tls12_signature, verify_tls13_signature,
+};
+use crate::tls::rustls::{DistinguishedName, Error, RootCertStore, SignatureScheme};
 
 /// A builder for configuring a `webpki` client certificate verifier.
 ///
@@ -200,20 +202,19 @@ impl ClientCertVerifierBuilder {
 ///
 /// To require all clients present a client certificate issued by a trusted CA:
 /// ```no_run
-/// # #[cfg(any(feature = "ring", feature = "aws_lc_rs"))] {
+/// use live_handoff::tls::rustls;
 /// # use rustls::RootCertStore;
 /// # use rustls::server::WebPkiClientVerifier;
 /// # let roots = RootCertStore::empty();
 /// let client_verifier = WebPkiClientVerifier::builder(roots.into())
 ///   .build()
 ///   .unwrap();
-/// # }
 /// ```
 ///
 /// Or, to allow clients presenting a client certificate authenticated by a trusted CA, or
 /// anonymous clients that present no client certificate:
 /// ```no_run
-/// # #[cfg(any(feature = "ring", feature = "aws_lc_rs"))] {
+/// use live_handoff::tls::rustls;
 /// # use rustls::RootCertStore;
 /// # use rustls::server::WebPkiClientVerifier;
 /// # let roots = RootCertStore::empty();
@@ -221,11 +222,11 @@ impl ClientCertVerifierBuilder {
 ///   .allow_unauthenticated()
 ///   .build()
 ///   .unwrap();
-/// # }
 /// ```
 ///
 /// If you wish to disable advertising client authentication:
 /// ```no_run
+/// use live_handoff::tls::rustls;
 /// # use rustls::RootCertStore;
 /// # use rustls::server::WebPkiClientVerifier;
 /// # let roots = RootCertStore::empty();
@@ -235,7 +236,7 @@ impl ClientCertVerifierBuilder {
 /// You can also configure the client verifier to check for certificate revocation with
 /// client certificate revocation lists (CRLs):
 /// ```no_run
-/// # #[cfg(any(feature = "ring", feature = "aws_lc_rs"))] {
+/// use live_handoff::tls::rustls;
 /// # use rustls::RootCertStore;
 /// # use rustls::server::{WebPkiClientVerifier};
 /// # let roots = RootCertStore::empty();
@@ -244,7 +245,6 @@ impl ClientCertVerifierBuilder {
 ///   .with_crls(crls)
 ///   .build()
 ///   .unwrap();
-/// # }
 /// ```
 ///
 /// [^1]: <https://github.com/rustls/webpki>
@@ -374,7 +374,7 @@ impl ClientCertVerifier for WebPkiClientVerifier {
                 webpki::RevocationOptionsBuilder::new(&crl_refs)
                     // Note: safe to unwrap here - new is only fallible if no CRLs are provided
                     //       and we verify this above.
-                    .unwrap()
+                    .expect("nonempty certificate revocation list set")
                     .with_depth(self.revocation_check_depth)
                     .with_status_policy(self.unknown_revocation_policy)
                     .with_expiration_policy(self.revocation_expiration_policy)
@@ -428,7 +428,7 @@ pub(crate) enum AnonymousClientPolicy {
     Deny,
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use std::prelude::v1::*;
@@ -438,9 +438,9 @@ mod tests {
     use pki_types::{CertificateDer, CertificateRevocationListDer};
 
     use super::{WebPkiClientVerifier, provider};
-    use crate::RootCertStore;
-    use crate::server::VerifierBuilderError;
-    use crate::sync::Arc;
+    use crate::tls::rustls::RootCertStore;
+    use crate::tls::rustls::server::VerifierBuilderError;
+    use crate::tls::rustls::sync::Arc;
 
     fn load_crls(crls_der: &[&[u8]]) -> Vec<CertificateRevocationListDer<'static>> {
         crls_der
@@ -458,11 +458,9 @@ mod tests {
 
     fn load_roots(roots_der: &[&[u8]]) -> Arc<RootCertStore> {
         let mut roots = RootCertStore::empty();
-        roots_der.iter().for_each(|der| {
-            roots
-                .add(CertificateDer::from(der.to_vec()))
-                .unwrap()
-        });
+        roots_der
+            .iter()
+            .for_each(|der| roots.add(CertificateDer::from(der.to_vec())).unwrap());
         roots.into()
     }
 
@@ -654,7 +652,9 @@ mod tests {
     fn smoke() {
         let all = vec![
             VerifierBuilderError::NoRootAnchors,
-            VerifierBuilderError::InvalidCrl(crate::CertRevocationListError::ParseError),
+            VerifierBuilderError::InvalidCrl(
+                crate::tls::rustls::CertRevocationListError::ParseError,
+            ),
         ];
 
         for err in all {

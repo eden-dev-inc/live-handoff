@@ -2,11 +2,11 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::mem;
 
-use crate::crypto::hash;
-use crate::msgs::codec::Codec;
-use crate::msgs::enums::HashAlgorithm;
-use crate::msgs::handshake::HandshakeMessagePayload;
-use crate::msgs::message::{Message, MessagePayload};
+use crate::tls::rustls::crypto::hash;
+use crate::tls::rustls::msgs::codec::Codec;
+use crate::tls::rustls::msgs::enums::HashAlgorithm;
+use crate::tls::rustls::msgs::handshake::HandshakeMessagePayload;
+use crate::tls::rustls::msgs::message::{Message, MessagePayload};
 
 /// Early stage buffering of handshake payloads.
 ///
@@ -162,7 +162,7 @@ impl HandshakeHash {
     /// Takes this object's buffer containing all handshake messages
     /// so far.  This method only works once; it resets the buffer
     /// to empty.
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub(crate) fn take_handshake_buf(&mut self) -> Option<Vec<u8>> {
         self.client_auth.take()
     }
@@ -183,15 +183,15 @@ impl Clone for HandshakeHash {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use super::provider::hash::SHA256;
     use super::*;
-    use crate::crypto::hash::Hash;
-    use crate::enums::ProtocolVersion;
-    use crate::msgs::base::Payload;
-    use crate::msgs::handshake::{HandshakeMessagePayload, HandshakePayload};
+    use crate::tls::rustls::crypto::hash::Hash;
+    use crate::tls::rustls::enums::ProtocolVersion;
+    use crate::tls::rustls::msgs::base::Payload;
+    use crate::tls::rustls::msgs::handshake::{HandshakeMessagePayload, HandshakePayload};
 
     #[test]
     fn hashes_correctly() {
@@ -235,12 +235,8 @@ mod tests {
         hhb.add_message(&app_data_ignored);
         hhb.add_message(&end_of_early_data_flight);
         assert_eq!(
-            hhb.start_hash(&SHA256)
-                .current_hash()
-                .as_ref(),
-            SHA256
-                .hash(b"\x0e\x00\x00\x00\x05\x00\x00\x00")
-                .as_ref()
+            hhb.start_hash(&SHA256).current_hash().as_ref(),
+            SHA256.hash(b"\x0e\x00\x00\x00\x05\x00\x00\x00").as_ref()
         );
 
         // non-buffered mode
@@ -250,13 +246,11 @@ mod tests {
         hh.add_message(&end_of_early_data_flight);
         assert_eq!(
             hh.current_hash().as_ref(),
-            SHA256
-                .hash(b"\x0e\x00\x00\x00\x05\x00\x00\x00")
-                .as_ref()
+            SHA256.hash(b"\x0e\x00\x00\x00\x05\x00\x00\x00").as_ref()
         );
     }
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     #[test]
     fn buffers_correctly() {
         let mut hhb = HandshakeHashBuffer::new();
@@ -264,19 +258,9 @@ mod tests {
         hhb.add_raw(b"hello");
         assert_eq!(hhb.buffer.len(), 5);
         let mut hh = hhb.start_hash(&SHA256);
-        assert_eq!(
-            hh.client_auth
-                .as_ref()
-                .map(|buf| buf.len()),
-            Some(5)
-        );
+        assert_eq!(hh.client_auth.as_ref().map(|buf| buf.len()), Some(5));
         hh.add_raw(b"world");
-        assert_eq!(
-            hh.client_auth
-                .as_ref()
-                .map(|buf| buf.len()),
-            Some(10)
-        );
+        assert_eq!(hh.client_auth.as_ref().map(|buf| buf.len()), Some(10));
         let h = hh.current_hash();
         let h = h.as_ref();
         assert_eq!(h[0], 0x93);
@@ -294,12 +278,7 @@ mod tests {
         hhb.add_raw(b"hello");
         assert_eq!(hhb.buffer.len(), 5);
         let mut hh = hhb.start_hash(&SHA256);
-        assert_eq!(
-            hh.client_auth
-                .as_ref()
-                .map(|buf| buf.len()),
-            Some(5)
-        );
+        assert_eq!(hh.client_auth.as_ref().map(|buf| buf.len()), Some(5));
         hh.abandon_client_auth();
         assert_eq!(hh.client_auth, None);
         hh.add_raw(b"world");

@@ -1,37 +1,34 @@
-# Live Handoff rustls
+# Embedded rustls for Live Handoff
 
-This is a downstream fork of [rustls 0.23.48](https://github.com/rustls/rustls/tree/caa8b108a545eebbb9e7425a501660f464389a82/rustls). The package name is `live-handoff-rustls`. Its releases have their own version numbers. The upstream rustls project does not maintain this fork.
+The `tls` feature builds a downstream fork of [rustls 0.23.48](https://github.com/rustls/rustls/tree/caa8b108a545eebbb9e7425a501660f464389a82/rustls) as the `live_handoff::tls::rustls` module. Live Handoff maintains these changes. This directory has no Cargo manifest. The Live Handoff package version identifies both the public API and the included source.
 
-Applications should depend on [Live Handoff](https://github.com/eden-dev-inc/live-handoff) with the `tls` feature. Its `tls::rustls` export supplies the matching configuration types. No global Cargo override is necessary. Read the [worker guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) before deploying.
+Use [the worker guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) to enroll a socket and build compatible configurations. Import the configuration types through the module above. A separate rustls dependency defines its own types. When moving from the old two-package layout, remove the fork dependency and any Cargo override, then rebuild and qualify both applications.
 
-## What changed
+## Build profile
 
-The `native-handoff` feature adds an authenticated, single-use transfer between supervised Linux workers for a supported TLS 1.3 connection. `server::handoff` and `client::handoff` own their respective endpoints. The shared `handoff` module checks workers, manages the control channel and enforces queue limits. The connection, record and TLS 1.3 state machines track progress across an approved transfer. The socket must be enrolled before the handshake.
+[The build script](build.rs) selects the standard library, AWS-LC and native handoff only when `tls` is enabled. It sets private configuration flags for the imported source. It does not download, generate or patch Rust code. Application logging selects the host event sink independently of the library's disabled protocol logs. The root manifest lists the provider and certificate dependencies as optional. Default TCP consumers do not compile those dependencies.
 
-Authenticate control with `Profile::preflight` on a separate task while A serves. Call `prepare_with` at a safe application boundary to offer current state. Both profiles accept a process-local observer for setup and the existing source and successor actions. The observer sees only an endpoint role, phase, success flag and elapsed time. Ordinary TLS I/O stays outside this interface.
+The client and server support a supervised handoff on an enrolled TLS 1.3 connection. Use `Profile::preflight` while the owner still serves traffic and call `prepare_with` at an application boundary. The [shared decision](src/handoff/activation.rs) orders the replacement's checks. The [Lean guide](../verification/tls/README.md) describes exactly what is proven and which observations the host supplies.
 
-The [activation decision](src/handoff/activation.rs) is shared by both receiving roles. Live Handoff includes the [Lean specification and reproduction guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/tls/README.md) for that decision. Run the proof against this fork before releasing a changed implementation.
+## Review an update
 
-This distribution mirrors the upstream package layout for `src/` and `build.rs`. It omits the upstream workspace, test certificates, binary fixtures and support crates. The manifest spells out the workspace dependency versions, changes the package metadata and enables the extra Linux feature. Upstream unit tests require the upstream workspace. The parent project tests this package through its public API with fresh loopback identities.
-
-## Compare or update the source
-
-From the repository root, set `upstream` to the `rustls/` library directory of the upstream revision linked above. These read-only comparisons show the changes. The second command exits with status 1 when the files differ.
+The [last standalone source](https://github.com/eden-dev-inc/live-handoff/tree/1ccc410f34339a0faf13b066c04f3dffc0dfaf8a/rustls) records the original transfer changes against upstream. Those changes cover the two roles, worker authorization, a single control exchange, bounded queues and pending key updates. To inspect the integration separately, run this in a checkout with that revision in its history.
 
 ```sh
-cmp "$upstream/build.rs" rustls/build.rs
-diff -ru --exclude=testdata "$upstream/src" rustls/src
+git diff 1ccc410f34339a0faf13b066c04f3dffc0dfaf8a -- Cargo.toml src/tls.rs rustls
 ```
 
-For 0.1.3, the source comparison adds 12 Rust files and modifies 18. The Rust 1.93 build uses `tls13()` for the TLS 1.3-only suite check and current standard library helpers for iteration, arithmetic, option checks and errors. The combined digest below covers the sorted list of all 119 Rust files followed by the build script.
+Embedding moves crate-relative paths below `crate::tls::rustls`, moves allocation support to the root, scopes configuration switches to this profile and adopts Rust 2024 lifetime capture. The imported code follows the parent crate's formatting and production lint rules. The upstream fixture-dependent tests still require the original workspace, certificates and support crates. The package exercises the embedded module through public client and server APIs using fresh local identities.
+
+For an upstream refresh, start from the recorded upstream revision. Compare the upstream changes with the standalone source, port the applicable changes to the embedded module and review both handoff directions. Keep the original notices. Run the upstream tests with their fixtures, then the [contributor checks](../CONTRIBUTING.md) and both proofs from the exact unpacked package. Requalify each worker pair before deployment.
+
+The package verifier checks a deterministic digest of the Rust files, sorted by relative path, followed by the build script. Recompute it from the root of a checkout or unpacked crate after reviewing a change.
 
 ```sh
 (cd rustls && { find src -name '*.rs' -print | LC_ALL=C sort | xargs sha256sum; sha256sum build.rs; } | sha256sum)
-# 4edf734b7e86598bc1538af9cf26bea14dfdf29794a626f9a7ed6a1c9095a9ff
+# 30d6507454f69aa10fb4498cd076bff72d697c39f85511f3c12328d074a70aae
 ```
-
-Review upstream fixes and the difference above before refreshing the library. Check the dependency versions, features and license files against the new upstream revision. Run upstream tests with its fixtures and repeat the [two-build checks](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#try-both-roles) in the parent workspace. Review both transfer directions for every supported build pair. A matching package version alone cannot establish compatibility. Update this record, both manifests, the lockfile and changelogs with each refresh.
 
 ## Licenses and reports
 
-Retain the [original license notice](LICENSE) and the choice of [Apache-2.0](LICENSE-APACHE), [ISC](LICENSE-ISC) or [MIT](LICENSE-MIT). Follow the [private reporting guide](https://github.com/eden-dev-inc/live-handoff/blob/main/SECURITY.md) for concerns about this fork.
+The [original notice](LICENSE) and the choice of [Apache-2.0](LICENSE-APACHE), [ISC](LICENSE-ISC) or [MIT](LICENSE-MIT) apply to this source. Use the [private reporting guide](../SECURITY.md) for sensitive reports.

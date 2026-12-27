@@ -27,31 +27,31 @@
 //! | *Server* | [`ServerConfig::cert_decompressors`][sc_cd] | [`ServerConfig::cert_compressors`][sc_cc] |
 //!
 //! [rfc8879]: https://datatracker.ietf.org/doc/html/rfc8879
-//! [cc_cc]: crate::ClientConfig::cert_compressors
-//! [sc_cc]: crate::ServerConfig::cert_compressors
-//! [cc_cd]: crate::ClientConfig::cert_decompressors
-//! [sc_cd]: crate::ServerConfig::cert_decompressors
+//! [cc_cc]: crate::tls::rustls::ClientConfig::cert_compressors
+//! [sc_cc]: crate::tls::rustls::ServerConfig::cert_compressors
+//! [cc_cd]: crate::tls::rustls::ClientConfig::cert_decompressors
+//! [sc_cd]: crate::tls::rustls::ServerConfig::cert_decompressors
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::fmt::Debug;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use std::sync::Mutex;
 
-use crate::enums::CertificateCompressionAlgorithm;
-use crate::msgs::base::{Payload, PayloadU24};
-use crate::msgs::codec::Codec;
-use crate::msgs::handshake::{CertificatePayloadTls13, CompressedCertificatePayload};
-use crate::sync::Arc;
+use crate::tls::rustls::enums::CertificateCompressionAlgorithm;
+use crate::tls::rustls::msgs::base::{Payload, PayloadU24};
+use crate::tls::rustls::msgs::codec::Codec;
+use crate::tls::rustls::msgs::handshake::{CertificatePayloadTls13, CompressedCertificatePayload};
+use crate::tls::rustls::sync::Arc;
 
 /// Returns the supported `CertDecompressor` implementations enabled
 /// by crate features.
 pub fn default_cert_decompressors() -> &'static [&'static dyn CertDecompressor] {
     &[
-        #[cfg(feature = "brotli")]
+        #[cfg(rustls_feature = "brotli")]
         BROTLI_DECOMPRESSOR,
-        #[cfg(feature = "zlib")]
+        #[cfg(rustls_feature = "zlib")]
         ZLIB_DECOMPRESSOR,
     ]
 }
@@ -74,9 +74,9 @@ pub trait CertDecompressor: Debug + Send + Sync {
 /// by crate features.
 pub fn default_cert_compressors() -> &'static [&'static dyn CertCompressor] {
     &[
-        #[cfg(feature = "brotli")]
+        #[cfg(rustls_feature = "brotli")]
         BROTLI_COMPRESSOR,
-        #[cfg(feature = "zlib")]
+        #[cfg(rustls_feature = "zlib")]
         ZLIB_COMPRESSOR,
     ]
 }
@@ -123,7 +123,7 @@ pub struct DecompressionFailed;
 #[derive(Debug)]
 pub struct CompressionFailed;
 
-#[cfg(feature = "zlib")]
+#[cfg(rustls_feature = "zlib")]
 mod feat_zlib_rs {
     use zlib_rs::{
         DeflateConfig, Inflate, InflateFlush, ReturnCode, Status, compress_bound, compress_slice,
@@ -194,11 +194,11 @@ mod feat_zlib_rs {
     const ZLIB_WINDOW_BITS: u8 = 15;
 }
 
-#[cfg(feature = "zlib")]
+#[cfg(rustls_feature = "zlib")]
 pub use feat_zlib_rs::{ZLIB_COMPRESSOR, ZLIB_DECOMPRESSOR};
 
 #[allow(clippy::std_instead_of_core)] // awaits core::io::Cursor (1.97) in crate MSRV
-#[cfg(feature = "brotli")]
+#[cfg(rustls_feature = "brotli")]
 mod feat_brotli {
     use std::io::{Cursor, Write};
 
@@ -287,7 +287,7 @@ mod feat_brotli {
     const QUALITY_SLOW: u32 = 11;
 }
 
-#[cfg(feature = "brotli")]
+#[cfg(rustls_feature = "brotli")]
 pub use feat_brotli::{BROTLI_COMPRESSOR, BROTLI_DECOMPRESSOR};
 
 /// An LRU cache for compressions.
@@ -302,14 +302,14 @@ pub enum CompressionCache {
     Disabled,
 
     /// Compressions are stored in an LRU cache.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     Enabled(CompressionCacheInner),
 }
 
 /// Innards of an enabled CompressionCache.
 ///
 /// You cannot make one of these directly. Use [`CompressionCache::new`].
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 #[derive(Debug)]
 pub struct CompressionCacheInner {
     /// Maximum size of underlying storage.
@@ -324,7 +324,7 @@ pub struct CompressionCacheInner {
 impl CompressionCache {
     /// Make a `CompressionCache` that stores up to `size` compressed
     /// certificate messages.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub fn new(size: usize) -> Self {
         if size == 0 {
             return Self::Disabled;
@@ -349,12 +349,12 @@ impl CompressionCache {
         match self {
             Self::Disabled => Self::uncached_compression(compressor, original),
 
-            #[cfg(feature = "std")]
+            #[cfg(rustls_feature = "std")]
             Self::Enabled(_) => self.compression_for_impl(compressor, original),
         }
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     fn compression_for_impl(
         &self,
         compressor: &dyn CertCompressor,
@@ -375,13 +375,11 @@ impl CompressionCache {
         let encoding = original.get_encoding();
         let algorithm = compressor.algorithm();
 
-        let mut cache = entries
-            .lock()
-            .map_err(|_| CompressionFailed)?;
+        let mut cache = entries.lock().map_err(|_| CompressionFailed)?;
         for (i, item) in cache.iter().enumerate() {
             if item.algorithm == algorithm && item.original == encoding {
                 // this item is now MRU
-                let item = cache.remove(i).unwrap();
+                let item = cache.remove(i).expect("index from the same cache");
                 cache.push_back(item.clone());
                 return Ok(item);
             }
@@ -402,9 +400,7 @@ impl CompressionCache {
         });
 
         // insert into cache
-        let mut cache = entries
-            .lock()
-            .map_err(|_| CompressionFailed)?;
+        let mut cache = entries.lock().map_err(|_| CompressionFailed)?;
         if cache.len() == max_size {
             cache.pop_front();
         }
@@ -438,20 +434,20 @@ impl CompressionCache {
 
 impl Default for CompressionCache {
     fn default() -> Self {
-        #[cfg(feature = "std")]
+        #[cfg(rustls_feature = "std")]
         {
             // 4 entries allows 2 certificate chains times 2 compression algorithms
             Self::new(4)
         }
 
-        #[cfg(not(feature = "std"))]
+        #[cfg(not(rustls_feature = "std"))]
         {
             Self::Disabled
         }
     }
 }
 
-#[cfg_attr(not(feature = "std"), allow(dead_code))]
+#[cfg_attr(not(rustls_feature = "std"), allow(dead_code))]
 #[derive(Debug)]
 pub(crate) struct CompressionCacheEntry {
     // cache key is algorithm + original:
@@ -468,26 +464,26 @@ impl CompressionCacheEntry {
     }
 }
 
-#[cfg(all(test, any(feature = "brotli", feature = "zlib")))]
+#[cfg(all(rustls_test, any(rustls_feature = "brotli", rustls_feature = "zlib")))]
 mod tests {
     use std::{println, vec};
 
     use super::*;
 
     #[test]
-    #[cfg(feature = "zlib")]
+    #[cfg(rustls_feature = "zlib")]
     fn test_zlib() {
         test_compressor(ZLIB_COMPRESSOR, ZLIB_DECOMPRESSOR);
     }
 
     #[test]
-    #[cfg(feature = "brotli")]
+    #[cfg(rustls_feature = "brotli")]
     fn test_brotli() {
         test_compressor(BROTLI_COMPRESSOR, BROTLI_DECOMPRESSOR);
     }
 
     #[test]
-    #[cfg(feature = "brotli")]
+    #[cfg(rustls_feature = "brotli")]
     fn test_brotli_rejects_large_window() {
         let large_window_empty = [0x11, 0xd0];
         brotli::BrotliDecompress(&mut &large_window_empty[..], &mut Vec::new()).unwrap();
@@ -514,9 +510,7 @@ mod tests {
         let original = vec![0u8; plain_len];
 
         for level in [CompressionLevel::Interactive, CompressionLevel::Amortized] {
-            let compressed = comp
-                .compress(original.clone(), level)
-                .unwrap();
+            let compressed = comp.compress(original.clone(), level).unwrap();
             println!(
                 "{:?} compressed trivial {} -> {} using {:?} level",
                 comp.algorithm(),
@@ -525,9 +519,7 @@ mod tests {
                 level
             );
             let mut recovered = vec![0xffu8; plain_len];
-            decomp
-                .decompress(&compressed, &mut recovered)
-                .unwrap();
+            decomp.decompress(&compressed, &mut recovered).unwrap();
             assert_eq!(original, recovered);
         }
     }
@@ -541,15 +533,11 @@ mod tests {
 
         // too big
         let mut recovered = vec![0xffu8; original.len() + 1];
-        decomp
-            .decompress(&compressed, &mut recovered)
-            .unwrap_err();
+        decomp.decompress(&compressed, &mut recovered).unwrap_err();
 
         // too small
         let mut recovered = vec![0xffu8; original.len() - 1];
-        decomp
-            .decompress(&compressed, &mut recovered)
-            .unwrap_err();
+        decomp.decompress(&compressed, &mut recovered).unwrap_err();
     }
 
     fn test_decompress_trailing_data(comp: &dyn CertCompressor, decomp: &dyn CertDecompressor) {
@@ -560,21 +548,17 @@ mod tests {
         compressed.extend_from_slice(b"trailing data");
 
         let mut recovered = vec![0xffu8; original.len()];
-        decomp
-            .decompress(&compressed, &mut recovered)
-            .unwrap_err();
+        decomp.decompress(&compressed, &mut recovered).unwrap_err();
     }
 
     fn test_decompress_garbage(decomp: &dyn CertDecompressor) {
         let junk = [0u8; 1024];
         let mut recovered = vec![0u8; 512];
-        decomp
-            .decompress(&junk, &mut recovered)
-            .unwrap_err();
+        decomp.decompress(&junk, &mut recovered).unwrap_err();
     }
 
     #[test]
-    #[cfg(all(feature = "brotli", feature = "zlib"))]
+    #[cfg(all(rustls_feature = "brotli", rustls_feature = "zlib"))]
     fn test_cache_evicts_lru() {
         use core::sync::atomic::{AtomicBool, Ordering};
 

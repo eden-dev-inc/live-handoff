@@ -43,6 +43,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "tls")]
+extern crate alloc;
+
 #[cfg(not(target_os = "linux"))]
 compile_error!("live-handoff requires Linux");
 

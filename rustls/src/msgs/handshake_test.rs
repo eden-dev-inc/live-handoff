@@ -22,13 +22,13 @@ use super::handshake::{
     ServerNamePayload, SessionId, SingleProtocolName, SupportedEcPointFormats,
     SupportedProtocolVersions,
 };
-use crate::enums::{
+use crate::tls::rustls::enums::{
     CertificateCompressionAlgorithm, CertificateType, CipherSuite, HandshakeType, ProtocolVersion,
     SignatureScheme,
 };
-use crate::error::InvalidMessage;
-use crate::sync::Arc;
-use crate::verify::DigitallySignedStruct;
+use crate::tls::rustls::error::InvalidMessage;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::verify::DigitallySignedStruct;
 
 #[test]
 fn rejects_short_random() {
@@ -83,7 +83,7 @@ fn accepts_short_session_id() {
     let sess = SessionId::read(&mut rd).unwrap();
     println!("{sess:?}");
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     assert!(!sess.is_empty());
     assert_ne!(sess, SessionId::empty());
     assert!(!rd.any_left());
@@ -96,7 +96,7 @@ fn accepts_empty_session_id() {
     let sess = SessionId::read(&mut rd).unwrap();
     println!("{sess:?}");
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     assert!(sess.is_empty());
     assert_eq!(sess, SessionId::empty());
     assert!(!rd.any_left());
@@ -326,9 +326,7 @@ fn client_extensions_empty() {
     // both sides of empty-encoding branch
     assert_eq!(ClientExtensions::default().get_encoding(), Vec::<u8>::new());
     assert_eq!(
-        ClientExtensions::read_bytes(&[])
-            .unwrap()
-            .collect_used(),
+        ClientExtensions::read_bytes(&[]).unwrap().collect_used(),
         vec![]
     );
 

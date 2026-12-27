@@ -39,7 +39,7 @@ impl fmt::Debug for BsDebug<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::format;
     use std::prelude::v1::*;

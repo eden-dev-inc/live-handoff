@@ -48,8 +48,8 @@ by default out of conservatism.
       now and attacked later.
 
 [X25519MLKEM768]: <https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/>
-[`X25519MLKEM768`]: crate::crypto::aws_lc_rs::kx_group::X25519MLKEM768
-[`MLKEM768`]: crate::crypto::aws_lc_rs::kx_group::MLKEM768
+[`X25519MLKEM768`]: crate::tls::rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768
+[`MLKEM768`]: crate::tls::rustls::crypto::aws_lc_rs::kx_group::MLKEM768
 [FIPS203]: <https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf>
 [Chrome]: <https://security.googleblog.com/2024/09/a-new-path-for-kyber-on-web.html>
 [Cloudflare]: <https://blog.cloudflare.com/pq-2024/#ml-kem-768-and-x25519>

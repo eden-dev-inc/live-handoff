@@ -1,9 +1,9 @@
 use aws_lc_rs::kem;
 
-use crate::crypto::SupportedKxGroup;
-use crate::crypto::aws_lc_rs::kx_group;
-use crate::crypto::aws_lc_rs::pq::mlkem::MlKem;
-use crate::{Error, NamedGroup, PeerMisbehaved};
+use crate::tls::rustls::crypto::SupportedKxGroup;
+use crate::tls::rustls::crypto::aws_lc_rs::kx_group;
+use crate::tls::rustls::crypto::aws_lc_rs::pq::mlkem::MlKem;
+use crate::tls::rustls::{Error, NamedGroup, PeerMisbehaved};
 
 mod hybrid;
 mod mlkem;
