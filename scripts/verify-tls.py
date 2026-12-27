@@ -57,7 +57,9 @@ def check_observations(mode, role, side, case, body, intervals):
         if body:
             raise RuntimeError("Unexpected output from the plain worker")
         return
-    prefix = f"tls_{role}_"
+    if case.startswith("live-interrupt-"):
+        steps, errors = interrupted_steps(side, case.removeprefix("live-interrupt-"))
+        return check_report(mode, role, side, body, intervals, steps, errors)
     live = case.startswith("live-")
     case = case.removeprefix("live-")
     refused = case in {"refuse", "over-limit", "misbound"}
@@ -104,6 +106,33 @@ def check_observations(mode, role, side, case, body, intervals):
         elif case != "declined":
             steps.append("promote_pause")
         steps.append("cleanup")
+    check_report(mode, role, side, body, intervals, steps, errors)
+
+
+def interrupted_steps(side, case):
+    """Only workers that exited normally can report their completed phases."""
+    if side == "source":
+        if case == "cancel-setup":
+            return ["preflight"], []
+        source = ["preflight", "prepare"]
+        if case in {"peer-loss", "boundary-expiry"}:
+            return source, ["prepare"]
+        if case == "cancel-ready":
+            return source + ["rollback"], []
+        return source + ["commit"], ["commit"] if case == "signal-error" else []
+    receiver = ["accept", "stage"]
+    if case in {"cancel-setup", "boundary-expiry"}:
+        return receiver, ["stage"]
+    if case == "source-loss":
+        return receiver + ["await_commit"], ["await_commit"]
+    receiver += ["await_commit", "wait_for_exit"]
+    if case == "exit-expiry":
+        return receiver, ["wait_for_exit"]
+    return receiver + ["reauthorize", "activate"], []
+
+
+def check_report(mode, role, side, body, intervals, steps, errors):
+    prefix = f"tls_{role}_"
     labels = [prefix + step for step in steps]
     errors = [prefix + step for step in errors]
     reports = re.findall(rf"^# BEGIN {side}\n(.*?)^# END {side}$", body, re.M | re.S)
@@ -128,7 +157,7 @@ def check_observations(mode, role, side, case, body, intervals):
 
 
 @contextlib.contextmanager
-def worker(binary, role, side, case, tcp, mode, intervals):
+def worker(binary, role, side, case, tcp, mode, intervals, expected_exit=0):
     host, child = socket.socketpair()
     with host, child, tempfile.TemporaryFile() as report:
         host.settimeout(20)
@@ -142,10 +171,14 @@ def worker(binary, role, side, case, tcp, mode, intervals):
         child.close()
         try:
             yield proc, host
-            if proc.wait(timeout=10) != 0:
+            if proc.wait(timeout=10) != expected_exit:
                 raise RuntimeError(f"{side} exited with {proc.returncode}")
             report.seek(0)
-            check_observations(mode, role, side, case, report.read().decode(), intervals)
+            body = report.read().decode()
+            if expected_exit == 0:
+                check_observations(mode, role, side, case, body, intervals)
+            elif body:
+                raise RuntimeError("Unexpected report from a stopped worker")
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -153,7 +186,7 @@ def worker(binary, role, side, case, tcp, mode, intervals):
                     proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     proc.kill()
-                    proc.wait()
+                    proc.wait(timeout=5)
 
 
 def expect(stream, value):
@@ -175,7 +208,9 @@ def peer_context(inbound):
     return ctx
 
 
-def exercise(old, new, role, scenario, mode):
+@contextlib.contextmanager
+def connection(old, new, role, scenario, mode, source_report, receiver_report, exits=(0, 0)):
+    """Keep both worker processes tied to one authenticated peer until cleanup."""
     live = scenario.startswith("live-")
     case = scenario.removeprefix("live-")
     # One application connection. The mismatch test also supplies a dormant
@@ -191,20 +226,21 @@ def exercise(old, new, role, scenario, mode):
     app.setblocking(True)
     peer.settimeout(20)
     ctx = peer_context(inbound)
-    rollback = case in {"refuse", "rollback", "over-limit", "misbound", "declined"}
     buffered = case in {"buffered", "over-limit"}
     duplicate = alternate if case == "misbound" else app
     cookie = int.from_bytes(duplicate.getsockopt(socket.SOL_SOCKET, getattr(socket, "SO_COOKIE", 57), 8),
                             sys.byteorder)
-    source_report, receiver_report = {}, {}
     with contextlib.ExitStack() as stack:
+        stack.callback(Path("transfer.sock").unlink, missing_ok=True)
         stack.enter_context(app)
         stack.enter_context(peer)
         if case == "misbound":
             stack.enter_context(alternate)
             stack.enter_context(other)
-        a, left = stack.enter_context(worker(old, role, "source", scenario, app, mode, source_report))
-        b, right = stack.enter_context(worker(new, role, "successor", scenario, duplicate, mode, receiver_report))
+        a, left = stack.enter_context(worker(
+            old, role, "source", scenario, app, mode, source_report, exits[0]))
+        b, right = stack.enter_context(worker(
+            new, role, "successor", scenario, duplicate, mode, receiver_report, exits[1]))
         app.close()
         duplicate.close()
         # The supervisor binds both workers to the original socket, identities
@@ -226,7 +262,6 @@ def exercise(old, new, role, scenario, mode):
             expect(stream, b"B")  # Build 1 answered A.
             expect(left, b"P")
             right.sendall(grant)
-            first = 1
             if live:
                 expect(right, b"D")
                 expect(left, b"W")
@@ -236,58 +271,69 @@ def exercise(old, new, role, scenario, mode):
                     expect(stream, bytes([byte + 1]))
                 expect(left, b"F")
                 right.sendall(b"G")
-                first = 3
-                if case != "declined":
-                    expect(left, b"H")
-                    stream.sendall(b"DEF" if buffered else b"D")
-                    expect(stream, b"E")
-                    first += 1
-            if case != "declined":
-                expect(left, b"S")
-                start = monotonic_ns()
-            if rollback:
-                expect(left, b"R")
-                ready = monotonic_ns()
-                expect(right, b"N")
-            else:
-                expect(left, b"C")
-                if select.select([right], [], [], 0.05)[0]:
-                    raise RuntimeError("Successor became active before source exit")
-                left.sendall(b"X")
-                if a.wait(timeout=10) != 0:
-                    raise RuntimeError("Source failed after commit")
-                if case == "revoked":
-                    # Commit is irreversible. The final policy check denied B.
-                    # Losing this connection must not produce a second owner.
-                    expect(right, b"N")
-                    ready = monotonic_ns()
-                else:
-                    expect(right, b"A")
-                    ready = monotonic_ns()
-            # Only the test supervisor needs these notification times. They
-            # include the deliberate hold and are never benchmark inputs.
-            report, target = (source_report, left) if rollback else (receiver_report, right)
-            if case != "declined":
-                step = ("failed_attempt" if case == "revoked" else
-                        "rollback_pause" if case == "rollback" else
-                        "refused_pause" if rollback else "promote_pause")
-                report[step] = ready - start
-            cleanup = monotonic_ns()
-            Path("transfer.sock").unlink()
-            report["cleanup"] = monotonic_ns() - cleanup
-            if mode != "plain":
-                for duration in report.values():
-                    target.sendall(duration.to_bytes(8, "big"))
+            yield a, left, b, right, stream
+
+
+def exercise(old, new, role, scenario, mode):
+    live = scenario.startswith("live-")
+    case = scenario.removeprefix("live-")
+    rollback = case in {"refuse", "rollback", "over-limit", "misbound", "declined"}
+    buffered = case in {"buffered", "over-limit"}
+    source_report, receiver_report = {}, {}
+    with connection(old, new, role, scenario, mode, source_report, receiver_report) as pair:
+        a, left, b, right, stream = pair
+        first = 3 if live else 1
+        if live and case != "declined":
+            expect(left, b"H")
+            stream.sendall(b"DEF" if buffered else b"D")
+            expect(stream, b"E")
+            first += 1
+        if case != "declined":
+            expect(left, b"S")
+            start = monotonic_ns()
+        if rollback:
+            expect(left, b"R")
+            ready = monotonic_ns()
+            expect(right, b"N")
+        else:
+            expect(left, b"C")
+            if select.select([right], [], [], 0.05)[0]:
+                raise RuntimeError("Successor became active before source exit")
+            left.sendall(b"X")
+            if a.wait(timeout=10) != 0:
+                raise RuntimeError("Source failed after commit")
             if case == "revoked":
-                # B still holds its dormant stdin descriptor until reporting
-                # completes. Check EOF only after delivering the observation.
-                try:
-                    if stream.recv(1):
-                        raise RuntimeError("Unexpected reply after revocation")
-                except ssl.SSLEOFError:
-                    pass  # No active endpoint remains to send close_notify.
+                # Commit is irreversible. The final policy check denied B.
+                # Losing this connection must not produce a second owner.
+                expect(right, b"N")
+                ready = monotonic_ns()
             else:
-                finish(stream, first, buffered, rollback)
+                expect(right, b"A")
+                ready = monotonic_ns()
+        # Only the test supervisor needs these notification times. They
+        # include the deliberate hold and are never benchmark inputs.
+        report, target = (source_report, left) if rollback else (receiver_report, right)
+        if case != "declined":
+            step = ("failed_attempt" if case == "revoked" else
+                    "rollback_pause" if case == "rollback" else
+                    "refused_pause" if rollback else "promote_pause")
+            report[step] = ready - start
+        cleanup = monotonic_ns()
+        Path("transfer.sock").unlink()
+        report["cleanup"] = monotonic_ns() - cleanup
+        if mode != "plain":
+            for duration in report.values():
+                target.sendall(duration.to_bytes(8, "big"))
+        if case == "revoked":
+            # B still holds its dormant stdin descriptor until reporting
+            # completes. Check EOF only after delivering the observation.
+            try:
+                if stream.recv(1):
+                    raise RuntimeError("Unexpected reply after revocation")
+            except ssl.SSLEOFError:
+                pass  # No active endpoint remains to send close_notify.
+        else:
+            finish(stream, first, buffered, rollback)
     owner = "closed" if case == "revoked" else "source" if rollback else "successor"
     if mode == "plain":
         replies = first if case == "revoked" else first + 8

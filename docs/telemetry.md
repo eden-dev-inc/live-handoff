@@ -10,7 +10,7 @@ Enable metrics on the dependency in your application's `Cargo.toml`. Include `"s
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.4", features = ["telemetry"] }
+live-handoff = { version = "=0.6.5", features = ["telemetry"] }
 ```
 
 Register **once per runtime**, then share the handle or clone it. Repeated registration creates duplicate series. Use the re-exported fast-telemetry 0.11.0 API or pass a matching runtime the application already owns.
@@ -128,7 +128,7 @@ fn retired(
 
 Use `live_handoff_control_duration_nanoseconds_bucket{step="tls_server_promote_pause"}` for the distribution of inbound promotion pauses. `preflight`, `stage` and worker actions overlap. Adding worker durations double-counts time. Never subtract preparation from request latency. Use the original send-to-reply intervals and keep the [pooled and per-client tails](tls-measurements.md#interpret-the-samples) separate. A custom `tls::Observer` can implement the optional `observe_setup` callback to see preflight and accept alongside the original phases.
 
-For example, a failed `tls_client_reauthorize` increments `live_handoff_control_errors_total{step="tls_client_reauthorize"}` without recording an activation. Never reopen a committed source based on a metric. An exit wait can overlap another socket's preparation. Compare the pause with the [observed client wait](tls-measurements.md).
+For example, a failed `tls_client_reauthorize` increments `live_handoff_control_errors_total{step="tls_client_reauthorize"}` without recording an activation. The [interruption tests](tls.md#interrupted-workers) check a failed commit on A and a timed-out exit wait on B. A dead worker may never flush a report. The test supervisor records the observed phases without manufacturing end-to-end pause samples for incomplete attempts. Never reopen a committed source based on a metric. An exit wait can overlap another socket's preparation. Compare the pause with the [observed client wait](tls-measurements.md).
 
 To estimate pause p99 in milliseconds, keep the role and outcome separate. Scope the selector to the service and rollout you are observing.
 
