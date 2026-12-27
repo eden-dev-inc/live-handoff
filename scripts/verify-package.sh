@@ -76,7 +76,7 @@ expected = {
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
     "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
-    "docs/tls-measurements.md", "docs/tls-trials.jsonl", "docs/tls-live-trials.jsonl", "docs/tcp-trials.csv",
+    "docs/tls-measurements.md", "docs/tls-16-per-worker.jsonl", "docs/tls-64-per-worker.jsonl",
     "src/tls.rs", "docs/tls.md", "examples/tls.rs", "scripts/verify-tls.py",
     "src/lib.rs", "src/gate.rs", "src/upgrade.rs", "src/wire.rs", "src/flow.rs",
     "examples/server.rs", "examples/proxy.rs", "examples/common/mod.rs",
@@ -87,7 +87,7 @@ expected = {
     "docs/logging.md", "tests/logging.rs",
     "src/upgrade/cache.rs", "examples/cache.rs",
     "docs/rollout.md", "examples/rollout.rs", "src/rollout.rs",
-    "docs/deploy.md", "docs/latency.md", "docs/latency.csv",
+    "docs/deploy.md", "docs/latency.md",
     "src/rollout/confirmation.rs", "src/rollout/health.rs", "src/rollout/tests.rs",
     "verification/anneal.py", "verification/tls/README.md", "verification/tls/verify.py",
     "verification/tls/Spec.lean", "verification/tls/Proof.lean",
@@ -120,6 +120,11 @@ if revision:
 for file in expected - {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json"}:
     if (src / file).read_bytes() != pathlib.Path(file).read_bytes():
         raise SystemExit(f"Unexpected packaged content in {file}")
+measurements = (src / "docs/tls-measurements.md").read_text()
+for trials in (src / "docs").glob("*.jsonl"):
+    sha = hashlib.sha256(trials.read_bytes()).hexdigest()
+    if not any(f"]({trials.name})" in row and sha in row for row in measurements.splitlines()):
+        raise SystemExit(f"Trial data differs from the measurement guide for {trials.name}")
 manifest = tomllib.loads((src / "Cargo.toml").read_text())
 pkg = manifest["package"]
 if pkg["name"] != "live-handoff" or pkg["repository"] != "https://github.com/eden-dev-inc/live-handoff":

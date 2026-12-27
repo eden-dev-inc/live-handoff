@@ -93,6 +93,6 @@ A cancelled attempt preserves the cache and every still-open flow. A completed r
 
 ## Measure what matters
 
-See [11 measured trials and the service comparison](latency.md) for the effect of concurrency and an example of clients waiting across a service upgrade.
+Use the [timing guide](latency.md) to compare your TCP policies. The [continuous TLS trials](tls-measurements.md#results) show how long clients waited while a worker changed under load.
 
 `cargo run --release --example measure` runs a local echo exchange directly, then with worker tracking on A and B. Each window warms up, measures 4,096 acknowledged one-byte round trips and reports median and p99. The example prints time from closing the gate through sending commit and the separate total from launch through confirmation. The caller can pause acceptance earlier. Neither interval proves uninterrupted acceptance or a customer latency bound. Run your own workload under representative load and record timeouts and application effects separately.

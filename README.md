@@ -10,7 +10,7 @@ Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rol
 
 **TLS termination** is opt-in. Version `0.6.0` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
 
-Compare the 0.5.0 test builds’ [client waits and per-socket pauses](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results-from-the-050-candidate) at 1, 256 and 4,096 open connections. With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. The [optional telemetry integration](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) times the pause from parking a socket until its owner can serve again. Promotion includes the required wait for A to exit.
+With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. [Telemetry](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) measures each socket's pause from parking until its owner can serve again. Promotion includes the wait for A to exit.
 
 ## Add it to a service
 
@@ -64,7 +64,7 @@ The [rollout controller](https://github.com/eden-dev-inc/live-handoff/blob/main/
 
 Read the [operator walkthrough](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/deploy.md) for a 5% → 25% → 100% rollout, a rollback with a request in flight and the point where recovery requires a new deployment. The [controller guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md) shows how to choose a build for each request. The host owns dispatch, authorization and timeouts.
 
-Run `bash scripts/verify-package.sh --latency` to compare 11 trials on your machine. In the 0.3.1 two-client loopback demo the median first reply after rollback took **20.300 µs**. A separate one-socket process replacement took **1.148 ms** through confirmation. A service with thousands of connections can pause for seconds even when all sockets survive. See [the measurements and their limits](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) before setting a deadline.
+In [38 loopback trials with TLS](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results), all 10,198,213 replies arrived in order on the original connections. At 256 connections with 16 sockets per worker, the median promotion pause p99 was **4.909 ms** for inbound sockets and **4.483 ms** for outbound sockets. At 4,096 connections with 64 per worker, one run in each direction measured **16.947 ms** and **18.660 ms** respectively. Client requests could take longer. Compare [request latency, socket pauses and total time](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) before setting a deadline.
 
 ## Choose a connection policy
 

@@ -139,10 +139,4 @@ For interruption, A reports unconfirmed ownership. B eventually activates and re
 
 Run `bash scripts/verify-package.sh --telemetry` to compare the packaged applications in all three modes. The verifier requires all 21 codes and checks the JSON fields, counts and elapsed sums against the two independent metric exports and the observed client results.
 
-## A run with both integrations
-
-On 25 December 2026 the packaged 0.4.0 candidate ran 22 scenarios with independent release builds A 1.0.0 and B 2.0.0. All 431 JSON records from the source and successor processes matched the exported metrics, covering all 21 codes. Each process drained its own queue on exit.
-
-In one two-client canary, the first B round trip took **40.261 µs**. The rollback call took **0.690 µs**, of which **0.220 µs** was measured inside the controller. The next verified A round trip took **25.300 µs** on the same TCP connection. The controller interval is part of the call, so do not add the two durations.
-
-These are single observations with debug events enabled on Linux x86-64 loopback, two physical cores, Rust 1.93.0, no TLS and no cache in the canary. They do not measure logging overhead, downtime for other clients or the cost of a production collector. See [how the clocks differ](telemetry.md#a-measured-example) and the [repeated latency trials](latency.md).
+For a canary, compare the controller's `elapsed_ns` to the caller's `canary_ns` fields and the complete client round trip. The controller interval is part of the call. Adding them double counts time. The [TLS benchmark](tls-measurements.md#results) ran with metrics enabled and logging disabled. To measure logging overhead, repeat the same workload with your own sink, filters and queue capacity.

@@ -235,21 +235,8 @@ The verifier builds independent A and B consumers from the packaged library and 
 | Abandoned cache | A observes one unresolved transfer. B drops the committed participant without activating. A stays fenced. |
 | Interrupted cache | A observes one unresolved transfer. B later activates and cannot send its reply to the exited source. The same client reads the retained value once. |
 
-Keep three clocks separate. Handler time covers a request guard. Control time measures a local operation. Client round-trip time spans the write through the verified reply and requires a client clock. None alone measures availability for every connection. See [the measurement guide](latency.md) for the original two-client trials and limits.
+## Read a pause alongside client latency
 
-## A measured example
+The [TLS benchmark](tls-measurements.md#results) records the host's pause and the peer's round trip on the same workload. In the first [16-socket worker trial](tls-16-per-worker.jsonl), the inbound workers answered 876 requests during those sockets' preflights. Across 256 sockets the promotion pause p99 was **5.292 ms**. The pooled request p99 was **31.722 ms** in the same trial.
 
-On 25 December 2026 we ran two independent release-mode applications, A 1.0.0 and B 2.0.0, using the 0.4.0 metrics-only candidate with telemetry enabled. Both used Rust 1.93.0, fast-telemetry 0.11.0 and rustix 1.1.7. These are single Linux x86-64 loopback runs on one physical core with both hardware threads, two clients, no cache and no TLS. Use them to interpret a scrape. They do not estimate instrumentation overhead or predict a production percentile.
-
-| Canary measurement | Observed value |
-| --- | ---: |
-| A handler time across five requests, including the delayed request | 134,651 ns |
-| B handler time across two requests | 64,602 ns |
-| Advance inside the controller / at the caller | 430 ns / 860 ns |
-| First verified B round trip | 47.871 µs |
-| Rollback inside the controller / at the caller | 160 ns / 370 ns |
-| First verified A round trip after rollback | 20.580 µs |
-
-For example, the B histogram showed `_sum` of 64,602 and `_count` of 2. The mean B request guard lasted **32.301 µs**. The first B client waited **47.871 µs** for one reply. The two measurements answer different questions.
-
-In a separate promotion run the source prepared the successor in 1.261690 ms. The source gate was closed for **62.091 µs** through commit, matching `Report.elapsed` exactly. Confirmation took another 13.840 µs. The successor counted one activation and the source confirmed one handed-off stream. The client received its sixth reply on that stream.
+Compare `tls_server_promote_pause` with `pause_ns` for server promotions. Use `rtt_ns` for the peer's wait. Histogram sums divided by counts give means. For an estimated percentile, use [the bucket query](#tls-worker-steps). The [timing guide](latency.md) explains how these intervals differ from controller calls and request guards.
