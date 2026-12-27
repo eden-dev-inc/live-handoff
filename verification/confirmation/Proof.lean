@@ -8,6 +8,114 @@ namespace Proof
 
 open Trusted.MirAst Trusted.MirSemantics Anneal.MirWp
 
+private theorem matchSelf (op : Spec.Ticket) : Spec.sameTicket op op = true := by
+  change (Nat.beq op.id op.id && Nat.beq op.profile op.profile) = true
+  rw [Nat.beq_refl, Nat.beq_refl]
+  rfl
+
+private theorem ticketEq {op offered : Spec.Ticket} (h : Spec.sameTicket op offered = true) :
+    offered = op := by
+  cases op with
+  | mk id profile =>
+    cases offered with
+    | mk other next =>
+      change (Nat.beq other id && Nat.beq next profile) = true at h
+      cases g : Nat.beq other id with
+      | false => rw [g] at h; cases h
+      | true =>
+        rw [g] at h
+        have a := Nat.eq_of_beq_eq_true g
+        have b := Nat.eq_of_beq_eq_true (show Nat.beq next profile = true from h)
+        subst other
+        subst next
+        rfl
+
+private theorem mismatch {op offered : Spec.Ticket} (diff : offered ≠ op) :
+    Spec.sameTicket op offered = false := by
+  cases h : Spec.sameTicket op offered with
+  | false => rfl
+  | true => exact False.elim (diff (ticketEq h))
+
+private theorem stale (op offered : Spec.Ticket) (owner : Fin 3) (diff : offered ≠ op) :
+    Spec.reconcile (.pending op) offered owner = .pending op ∧
+    Spec.reconcile (.uncertain op) offered owner = .uncertain op := by
+  simp only [Spec.reconcile, mismatch diff]
+  exact ⟨rfl, rfl⟩
+
+private theorem reports (P : Fin 3 → Prop)
+    (a : P ⟨0, by decide⟩) (b : P ⟨1, by decide⟩) (c : P ⟨2, by decide⟩) :
+    ∀ i, P i := by
+  intro i
+  cases i with
+  | mk k bound =>
+    cases k with
+    | zero => exact a
+    | succ k =>
+      cases k with
+      | zero => exact b
+      | succ k =>
+        cases k with
+        | zero => exact c
+        | succ k => exact False.elim (Nat.not_lt_zero k
+            (Nat.lt_of_succ_lt_succ (Nat.lt_of_succ_lt_succ (Nat.lt_of_succ_lt_succ bound))))
+
+private theorem staysClosed {op p} (run : Spec.After op p) :
+    p = .uncertain op ∨ p = .active op := by
+  induction run with
+  | start => exact .inl rfl
+  | revoke _ ih =>
+    cases ih with
+    | inl eq => rw [eq]; exact .inl rfl
+    | inr eq => rw [eq]; exact .inr rfl
+  | @report p offered owner _ ih =>
+    cases ih with
+    | inr eq => rw [eq]; exact .inr rfl
+    | inl eq =>
+      subst p
+      cases h : Spec.sameTicket op offered with
+      | false =>
+        simp only [Spec.reconcile, h]
+        exact .inl rfl
+      | true =>
+        simp only [Spec.reconcile, h]
+        revert owner
+        apply reports
+        · exact .inl rfl
+        · exact .inl rfl
+        · exact .inr rfl
+
+private theorem resolution (op offered : Spec.Ticket) (owner : Fin 3) :
+    Spec.reconcile (.uncertain op) offered owner = .active op ↔
+      offered = op ∧ owner.val = 2 := by
+  cases h : Spec.sameTicket op offered with
+  | false =>
+    simp only [Spec.reconcile, h]
+    constructor
+    · intro e
+      cases e
+    · intro ok
+      rw [ok.1, matchSelf] at h
+      cases h
+  | true =>
+    have same := ticketEq h
+    subst offered
+    simp only [Spec.reconcile, matchSelf]
+    revert owner
+    apply reports
+    · constructor
+      · intro e; cases e
+      · intro ok; cases ok.2
+    · constructor
+      · intro e; cases e
+      · intro ok; cases ok.2
+    · exact ⟨fun _ => ⟨True.intro, rfl⟩, fun _ => rfl⟩
+
+private theorem reconciliation : Spec.reconciliation := by
+  refine ⟨stale, fun _ _ run => staysClosed run, resolution, ?_, fun _ _ => rfl⟩
+  intro op
+  simp only [Spec.reconcile, matchSelf]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
 -- Read the compiler's two enum identities from the captured signature.
 private def signature : Option (EnumTy × EnumTy) :=
   match Captured.body_0.locals with
@@ -124,7 +232,7 @@ public theorem verify : Expected.claim := by
       subst body
       exact ⟨found, rfl, fun args valid _ => safe args valid⟩
     | succ _ => cases found
-  · exact ⟨Captured.body_0, ownerTy, decisionTy, Captured.body_0.locals.drop 4,
+  · exact ⟨reconciliation, Captured.body_0, ownerTy, decisionTy, Captured.body_0.locals.drop 4,
       rfl, rfl, rfl, rfl, rfl, rfl, correct⟩
 
 end Proof

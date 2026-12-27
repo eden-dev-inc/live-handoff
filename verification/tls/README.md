@@ -52,6 +52,8 @@ The archive contains the embedded Rust sources, the specifications and their che
 
 ```sh
 python3 -IB verification/tls/verify.py --output "$review/packaged-tls"
+python3 -IB verification/promotion/verify.py --output "$review/packaged-promotion"
+python3 -IB verification/identity/verify.py --output "$review/packaged-identity"
 python3 -IB verification/routing/verify.py --output "$review/packaged-routing"
 python3 -IB verification/confirmation/verify.py --output "$review/packaged-rollout"
 ```

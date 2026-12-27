@@ -14,7 +14,9 @@ If a worker loses the reply to an ownership transfer, reopening the old worker o
 
 [Spec.lean](Spec.lean) states the required return and termination for all 12 inputs. [Proof.lean](Proof.lean) checks the captured Rust control flow against that contract and checks that every valid call returns the required decision without changing caller memory. The finite input set comes from two booleans and the three variants of [Owner](../../src/gate.rs). Anneal uses MIR Profile v2 for the returned enum. The proof quantifies over all valid caller memory and all 12 value combinations. The order of both Rust enums matters. Review the mapping when changing a variant.
 
-The verification covers one Rust function compiled by the pinned Anneal toolchain. The Rust controller computes equality over [Operation](../../src/upgrade.rs), reads the phase, calls the decision and applies the action. Those steps remain outside the proof. The [controller tests](../../src/rollout/tests.rs) exercise stale IDs and profiles, repeated replies, late cancellation, successful cancellation and promotion. The host must supply a truthful observation. Verification makes no claim about scheduling, OS behavior, crash recovery, the installed executable or client latency.
+A second part of the same theorem models the pending operation, fencing and any finite sequence of further reports. An ID or profile mismatch leaves both pending states unchanged. After uncertainty the model can only stay uncertain or reach the active successor for that operation. The latter transition requires the matching successor report. A verified pre-commit cancellation may restore the original worker only before uncertainty.
+
+[The operation proof](../identity/README.md) checks the equality and ordering of the actual unsigned fields. The [promotion proof](../promotion/README.md) checks the earlier gates. The Rust controller supplies the fields from [Operation](../../src/upgrade.rs), reads the phase and applies the action. That dispatch is modeled and tested separately from the captured functions. The [controller tests](../../src/rollout/tests.rs) exercise stale IDs and profiles, repeated replies, late cancellation, successful cancellation and promotion. The host must supply a truthful observation. Verification makes no claim about scheduling, OS behavior, crash recovery, the installed executable or client latency.
 
 ## Reproduce the result
 
@@ -36,7 +38,7 @@ Anneal is [experimental](https://github.com/google/anneal/blob/anneal-v0.2.0-alp
 
 ## Review a change
 
-CI runs `python3 verification/confirmation/verify.py --check-source`. That quick check compares the decision, owner and operation declarations and the controller method with [sources.json](sources.json). A matching digest alone provides no proof. On a mismatch, review the change and its effect on the contract, update only the affected SHA-256 entries, then run the full verification and controller tests. Keep the new receipt with the review.
+CI runs `python3 verification/confirmation/verify.py --check-source`. That quick check compares the decision, owner and operation declarations, the fencing and confirmation methods, the identity comparison and the proof inputs with [sources.json](sources.json). A matching digest alone provides no proof. On a mismatch, review the change and its effect on the contract, update only the affected SHA-256 entries, then run the full verification and controller tests. Keep the new receipt with the review.
 
 ### Check that a late cancellation is caught
 
@@ -53,3 +55,5 @@ cp "$review/accepted/"{lib.rs,confirmation.rs,Spec.lean,Proof.lean,request.json}
 ```
 
 Expect a failed proof for the matching, already unconfirmed source reply. A missing toolchain, compilation error or unrecognized entry point does not demonstrate this property. Keep the failure evidence separate from the accepted receipt.
+
+To test a stale acknowledgement, start another fresh copy of the accepted inputs. Replace `return Decision::WrongOperation;` with `return Decision::Promote;` in `confirmation.rs`. Repeat the direct Anneal command. The execution lemma must fail on a nonmatching operation even if the host reports a successor.
