@@ -48,19 +48,9 @@ Expect `selected_unit_verified` in `receipt.json`. The checker requires the sele
 
 ## Run from a packaged release
 
-The archive contains the embedded Rust sources, the specifications and their checkers. Verify the checksum before unpacking it into an empty directory. Use the tools above. From the unpacked package root, run each proof with a new output directory.
+Follow the [release verification guide](../README.md). The full command checks the archive against the reviewed revision and SHA-256, then runs all seven decisions and nine intentional failures in fresh directories. Use the single-suite command above when working on this decision alone.
 
-```sh
-python3 -IB verification/tls/verify.py --output "$review/packaged-tls"
-python3 -IB verification/progress/verify.py --output "$review/packaged-progress"
-python3 -IB verification/limits/verify.py --output "$review/packaged-limits"
-python3 -IB verification/promotion/verify.py --output "$review/packaged-promotion"
-python3 -IB verification/identity/verify.py --output "$review/packaged-identity"
-python3 -IB verification/routing/verify.py --output "$review/packaged-routing"
-python3 -IB verification/confirmation/verify.py --output "$review/packaged-rollout"
-```
-
-Repeat the checks against the exact package before release. If an input changes, review the statement, both Rust callers and the enum order before updating [sources.json](sources.json).
+If an input changes, review the statement, both Rust callers and the enum order before updating [sources.json](sources.json).
 
 ## Check that early activation fails
 

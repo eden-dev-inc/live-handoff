@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## Single-crate release
+
+### 0.6.6
+
+The [release check](verification/README.md) verifies seven Rust decisions from the exact archive. It also requires Lean to reject nine deliberately changed actions. The [TLS deployment checklist](docs/tls.md#deployment-checklist) separates this evidence from the checks a service operator must run with both builds. [PR #12](https://github.com/eden-dev-inc/live-handoff/pull/12)
+
+## Development changes included in 0.6.6
+
+Versions 0.6.0 through 0.6.5 were intermediate builds. Install 0.6.6 to get the combined changes.
 
 ### 0.6.5
 
@@ -24,7 +32,7 @@ The [TLS ownership proof](verification/tls/README.md) now checks the Rust action
 
 ### 0.6.0
 
-Install a single `live-handoff` dependency for TCP, rollout and optional TLS. The crate includes the reviewed rustls source, notices and both Anneal and Lean verification guides. Enable `tls` to compile the embedded module. The default TCP graph still excludes the TLS provider.
+Install a single `live-handoff` dependency for TCP, rollout and optional TLS. The crate includes the reviewed rustls source, notices and the Anneal and Lean verification guides. Enable `tls` to compile the embedded module. The default TCP graph still excludes the TLS provider.
 
 The [benchmark data](docs/tls-measurements.md#results) now covers only the bundled TLS build. Compare promotion, rollback and steady traffic at 256 and 4,096 open connections, including delayed requests at 256.
 
