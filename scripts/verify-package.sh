@@ -89,6 +89,9 @@ expected = {
     "docs/rollout.md", "examples/rollout.rs", "src/rollout.rs",
     "docs/deploy.md", "docs/latency.md",
     "src/rollout/confirmation.rs", "src/rollout/health.rs", "src/rollout/tests.rs",
+    "src/rollout/routing.rs", "verification/routing/README.md", "verification/routing/verify.py",
+    "verification/routing/Spec.lean", "verification/routing/Proof.lean",
+    "verification/routing/request.json", "verification/routing/sources.json",
     "verification/anneal.py", "verification/tls/README.md", "verification/tls/verify.py",
     "verification/tls/Spec.lean", "verification/tls/Proof.lean",
     "verification/tls/request.json", "verification/tls/sources.json",
@@ -207,7 +210,7 @@ for dep in manifest["dependencies"].values():
 print(len(entries), "verified package files")
 PY
 
-for proof in confirmation tls; do
+for proof in confirmation routing tls; do
     python3 -IB "$stage/$name/verification/$proof/verify.py" --check-source
 done
 

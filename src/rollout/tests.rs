@@ -79,6 +79,79 @@ fn invalid_inputs_never_start_a_wave() {
 }
 
 #[test]
+fn busy_connections_keep_their_handler_across_shared_changes() {
+    let r = rollout();
+    let mut slow = r.register(None).expect("slow connection");
+    let mut fast = r.register(Some(Group(2))).expect("fast connection");
+    let (first, second) = (slow.id(), fast.id());
+    let held = slow.begin().expect("open request");
+    r.advance(&Wave::Connections([second].into()))
+        .expect("select fast only");
+    let other = fast.begin().expect("independent request");
+    assert_eq!((held.handler(), other.handler()), (Source, Candidate));
+    for id in [first, second] {
+        assert_eq!(lock(&r.state).admit(id), Err(Refusal::InFlight));
+    }
+    let proposed = r.preview(&Wave::BlueGreen).expect("future assignments");
+    assert!(
+        proposed
+            .iter()
+            .all(|a| a.in_flight && a.next == Some(Candidate))
+    );
+    assert_eq!(proposed[0].current, Source);
+    other.finish(Failed);
+    assert_eq!(r.status().phase, Phase::Paused);
+    let candidate = fast.begin().expect("pause keeps the current handler");
+    r.rollback().expect("return future work to source");
+    assert_eq!(lock(&r.state).admit(second), Err(Refusal::InFlight));
+    assert_eq!((held.handler(), candidate.handler()), (Source, Candidate));
+    candidate.finish(Success);
+    exchange(&mut fast, Source);
+    assert_eq!(r.status().in_flight, 1);
+    held.finish(Success);
+    assert_eq!(r.status().in_flight, 0);
+}
+
+#[test]
+fn closed_admission_preserves_busy_precedence_and_limits_previews() {
+    let r = rollout();
+    let mut slow = r.register(None).expect("slow connection");
+    let mut fast = r.register(None).expect("fast connection");
+    let id = slow.id();
+    let held = slow.begin().expect("open request");
+    r.advance(&Wave::Canary(100))
+        .expect("all future boundaries");
+    healthy(&r, &mut fast);
+    r.seal().expect("healthy full selection");
+    assert!(r.assignments().iter().all(|a| a.next.is_none()));
+    assert_eq!(lock(&r.state).admit(id), Err(Refusal::InFlight));
+    assert!(matches!(fast.begin(), Err(Refusal::Phase(Phase::Sealed))));
+    assert_eq!(held.handler(), Source);
+    held.finish(Success);
+    assert_eq!(lock(&r.state).admit(id), Err(Refusal::Phase(Phase::Sealed)));
+}
+
+#[test]
+fn routing_variants_match_the_proof_tags() {
+    use routing::{Action, Mode};
+    assert_eq!(
+        [Mode::Source, Mode::Rolling, Mode::Paused, Mode::Closed].map(|x| x as usize),
+        [0, 1, 2, 3]
+    );
+    assert_eq!(
+        [
+            Action::Busy,
+            Action::Closed,
+            Action::Source,
+            Action::Keep,
+            Action::Candidate
+        ]
+        .map(|x| x as usize),
+        [0, 1, 2, 3, 4]
+    );
+}
+
+#[test]
 fn independent_boundaries_across_4096_registrations() {
     let r = rollout();
     let mut peers: Vec<_> = (0..4096)

@@ -20,7 +20,7 @@ git diff 1ccc410f34339a0faf13b066c04f3dffc0dfaf8a -- Cargo.toml src/tls.rs rustl
 
 Embedding moves crate-relative paths below `crate::tls::rustls`, moves allocation support to the root, scopes configuration switches to this profile and adopts Rust 2024 lifetime capture. The imported code follows the parent crate's formatting and production lint rules. The upstream fixture-dependent tests still require the original workspace, certificates and support crates. The package exercises the embedded module through public client and server APIs using fresh local identities.
 
-For an upstream refresh, start from the recorded upstream revision. Compare the upstream changes with the standalone source, port the applicable changes to the embedded module and review both handoff directions. Keep the original notices. Run the upstream tests with their fixtures, then the [contributor checks](../CONTRIBUTING.md) and both proofs from the exact unpacked package. Requalify each worker pair before deployment.
+For an upstream refresh, start from the recorded upstream revision. Compare the upstream changes with the standalone source, port the applicable changes to the embedded module and review both handoff directions. Keep the original notices. Run the upstream tests with their fixtures, then the [contributor checks](../CONTRIBUTING.md) and all proofs from the exact unpacked package. Requalify each worker pair before deployment.
 
 The package verifier checks a deterministic digest of the Rust files, sorted by relative path, followed by the build script. Recompute it from the root of a checkout or unpacked crate after reviewing a change.
 

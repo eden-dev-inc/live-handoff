@@ -41,6 +41,10 @@ The `cancel` case closes one client before its request delimiter arrives. A's co
 
 The example runs two processes during rollout. Its small private pipe exchange is synchronous for clarity. Use bounded, independently scheduled dispatch in a concurrent host. For final transfer the example stops the temporary handler child and launches the same approved executable through `Upgrade`. Only that final process receives the remaining server flow. The original controller stays alive to observe the result.
 
+## What stays fixed during a wave
+
+A request keeps the handler chosen when it began. Even if a health event pauses the rollout or an operator rolls back, the current request must finish on that handler. An assignment preview describes a future boundary and never starts work. After sealing, no member can begin, even one that was idle. The [routing proof](../verification/routing/README.md) covers the admission rule and arbitrary changes to the other members. The host still has to respect the returned handler and avoid retrying uncertain effects.
+
 ## Choose a wave
 
 The host verifies the build pair and supplies a new increasing operation ID and shared application profile. Convert the separate rollout authorization to a monotonic expiry without extending it. Check any earlier revocation on admission. Use one controller per authorized pair and keep one `Member` for the whole life of each connection.

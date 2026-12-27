@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.2
+
+The [request routing proof](verification/routing/README.md) checks that a busy connection cannot start another request. Preview and admission share the same decision. A pause, rollback or new selection can change future work while the active exchange keeps its handler. [PR #8](https://github.com/eden-dev-inc/live-handoff/pull/8)
+
 ### 0.6.1
 
 The [TLS ownership proof](verification/tls/README.md) now checks the Rust actions for both workers. Setup leaves the endpoint live. Only a prepared owner can roll back. Once the source releases it, a failed send cannot return it to service. The client and server APIs are unchanged. [PR #7](https://github.com/eden-dev-inc/live-handoff/pull/7)
