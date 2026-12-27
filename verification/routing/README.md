@@ -1,6 +1,8 @@
 # Keep one handler for the lifetime of a request
 
-A request is still waiting for its delimiter on the first connection. The operator selects a second connection for the new build. That client can start and finish work on the candidate. A pause or rollback does not move the open request. Run `bash scripts/verify-package.sh --canary` in a clean checkout to see this on two TCP connections. The [rollout guide](../../docs/rollout.md#try-a-canary-and-rollback) shows the replies in order.
+A request is still waiting for its delimiter on the first connection. The operator selects a second connection for the new build. That client can start and finish work on the candidate. Run `bash scripts/verify-package.sh --canary` in a clean checkout to see the overlap on two TCP connections. In this demo the slow request finishes before rollback. The [rollout guide](../../docs/rollout.md#try-a-canary-and-rollback) shows the replies in order.
+
+The [controller test](../../src/rollout/tests.rs) `busy_connections_keep_their_handler_across_shared_changes` holds the slow request open across a health pause and rollback. It checks that both active requests keep their handlers while the next idle admission returns to the source.
 
 ## What is checked
 

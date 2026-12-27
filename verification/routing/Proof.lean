@@ -18,12 +18,12 @@ private theorem preserved {id h p clients} (run : During id h p clients) :
     cases Decidable.em (id = who) with
     | inl same =>
       subst who
-      rw [if_pos rfl, ih]
+      rw [ite_eq_left rfl, ih]
       rfl
-    | inr diff => rw [if_neg diff]; exact ih
+    | inr diff => rw [ite_eq_right diff]; exact ih
   | other _ _ diff _ ih =>
     unfold replace
-    rw [if_neg diff]
+    rw [ite_eq_right diff]
     exact ih
 
 private theorem stable : Spec.stable := by
@@ -134,36 +134,36 @@ private theorem safe (q : Query) (valid : ValidEntryArgsV2 Captured.body_0 q) :
     have h : checkArgsMatchV2 args [.enum stateTy, .bool, .bool, .bool, .bool] = true := valid.2.1
     cases args with
     | nil => cases h
-    | cons v vs =>
-      have ⟨hv, h⟩ := decode h
-      have ⟨mode, eq⟩ := stateArg v hv
-      subst v
-      cases vs with
-      | nil => cases h
-      | cons v vs =>
-        have ⟨hv, h⟩ := decode h
-        have ⟨busy, eq⟩ := boolean v hv
-        subst v
-        cases vs with
-        | nil => cases h
-        | cons v vs =>
-          have ⟨hv, h⟩ := decode h
-          have ⟨named, eq⟩ := boolean v hv
-          subst v
-          cases vs with
-          | nil => cases h
-          | cons v vs =>
-            have ⟨hv, h⟩ := decode h
-            have ⟨bucket, eq⟩ := boolean v hv
-            subst v
-            cases vs with
-            | nil => cases h
-            | cons v vs =>
-              have ⟨hv, h⟩ := decode h
-              have ⟨group, eq⟩ := boolean v hv
-              subst v
-              cases vs with
-              | cons _ _ => cases h
+    | cons v1 tail1 =>
+      have ⟨hv1, ok1⟩ := decode h
+      have ⟨mode, eq1⟩ := stateArg v1 hv1
+      subst v1
+      cases tail1 with
+      | nil => cases ok1
+      | cons v2 tail2 =>
+        have ⟨hv2, ok2⟩ := decode ok1
+        have ⟨busy, eq2⟩ := boolean v2 hv2
+        subst v2
+        cases tail2 with
+        | nil => cases ok2
+        | cons v3 tail3 =>
+          have ⟨hv3, ok3⟩ := decode ok2
+          have ⟨named, eq3⟩ := boolean v3 hv3
+          subst v3
+          cases tail3 with
+          | nil => cases ok3
+          | cons v4 tail4 =>
+            have ⟨hv4, ok4⟩ := decode ok3
+            have ⟨bucket, eq4⟩ := boolean v4 hv4
+            subst v4
+            cases tail4 with
+            | nil => cases ok4
+            | cons v5 tail5 =>
+              have ⟨hv5, ok5⟩ := decode ok4
+              have ⟨group, eq5⟩ := boolean v5 hv5
+              subst v5
+              cases tail5 with
+              | cons _ _ => cases ok5
               | nil => exact (correct mem hm mode busy named bucket group).1.1
 
 public theorem verify : Expected.claim := by
