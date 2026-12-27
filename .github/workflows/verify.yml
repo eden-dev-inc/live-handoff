@@ -26,6 +26,8 @@ jobs:
           python3 -IB verification/routing/verify.py --check-source
           python3 -IB verification/identity/verify.py --check-source
           python3 -IB verification/promotion/verify.py --check-source
+          python3 -IB verification/limits/verify.py --check-source
+          python3 -IB verification/progress/verify.py --check-source
           python3 -IB verification/tls/verify.py --check-source
       - name: Check the standalone crate
         run: |

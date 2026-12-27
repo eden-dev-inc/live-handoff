@@ -18,7 +18,9 @@ The [last standalone source](https://github.com/eden-dev-inc/live-handoff/tree/1
 git diff 1ccc410f34339a0faf13b066c04f3dffc0dfaf8a -- Cargo.toml src/tls.rs rustls
 ```
 
-Embedding moves crate-relative paths below `crate::tls::rustls`, moves allocation support to the root, scopes configuration switches to this profile and adopts Rust 2024 lifetime capture. The imported code follows the parent crate's formatting and production lint rules. The upstream fixture-dependent tests still require the original workspace, certificates and support crates. The package exercises the embedded module through public client and server APIs using fresh local identities.
+Embedding moves crate-relative paths below `crate::tls::rustls`, moves allocation support to the root, scopes configuration switches to this profile and adopts Rust 2024 lifetime capture. The imported code follows the parent crate's formatting and production lint rules. The nine handoff regressions run under `cargo test --locked --features tls --lib -- handoff::` using the packaged generator, Python 3.12 and OpenSSL. The generator creates synthetic identities in a private temporary directory. The tests read the identities into memory and remove the directory during setup. The full package check also exercises the public client and server APIs against an independent peer. Other upstream fixture-dependent tests still require the original workspace, certificates and support crates.
+
+Review the [queue limits](../verification/limits/README.md) and [output progress](../verification/progress/README.md) alongside the ownership check. These proofs cover the admission predicates. The tests cover queue measurement, partial records, retained cursors, short writes and continued service after refusal.
 
 For an upstream refresh, start from the recorded upstream revision. Compare the upstream changes with the standalone source, port the applicable changes to the embedded module and review both handoff directions. Keep the original notices. Run the upstream tests with their fixtures, then the [contributor checks](../CONTRIBUTING.md) and all proofs from the exact unpacked package. Requalify each worker pair before deployment.
 
@@ -26,7 +28,7 @@ The package verifier checks a deterministic digest of the Rust files, sorted by 
 
 ```sh
 (cd rustls && { find src -name '*.rs' -print | LC_ALL=C sort | xargs sha256sum; sha256sum build.rs; } | sha256sum)
-# f56396612c7b8a98a709a1ac44a4429cfff5aaeafe09111f77660cf45bd57f7d
+# 10abf8b1ddc84cce4dff0a0a002584df280dfc0906083c5c99456f78fbd08d41
 ```
 
 ## Licenses and reports

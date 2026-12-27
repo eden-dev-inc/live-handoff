@@ -21,7 +21,7 @@ fn grant(source: &Server) -> Grant {
         operation: [2; 32],
         socket_cookie: source.socket_cookie(),
         policy: [1; 32],
-        client_sha256: digest(&IDENTITY.get_client_chain()[0]),
+        client_sha256: digest(&IDENTITY.client),
         deadline: Instant::now() + Duration::from_secs(5),
     }
 }

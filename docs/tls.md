@@ -15,7 +15,7 @@ One dependency supplies the host API, the TLS implementation and the worker prot
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.3", features = ["tls"] }
+live-handoff = { version = "=0.6.4", features = ["tls"] }
 ```
 
 Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The [fork](../rustls/README.md) compiles as a module in this crate. When migrating from a two-package build, remove the separate dependency and any Cargo patch. Import the configuration through this module in both workers, then rebuild and qualify the pair before deploying. Types from a separately compiled rustls have a different identity. See [local installation](provenance.md#install-from-source) to try a checkout or a verified archive.
@@ -119,6 +119,8 @@ Stop new work on the selected connection at an application boundary. Account for
 - **Idle** is the default. Flush writes and finish reading the current record. Preparation refuses if rustls has queued bytes.
 - **Buffered** uses `profile.with_buffer_limits(limits)`. Cap partial input records, unread plaintext and unsent TLS output separately. A zero limit refuses any bytes in that queue. `owner.buffered()` reports lengths only.
 - **Pending key update** uses `profile.with_key_update_handoff(limits)` in place of the buffered option. Reserve enough output for one trailing KeyUpdate including any earlier bytes. Flush retained output on activation, even when there are no new requests.
+
+Each [queue limit](../verification/limits/README.md) is inclusive. If the source has written 13 bytes of a 27-byte update request and no other output is pending, an output cap of 14 admits the remaining suffix. A cap of 13 refuses it without advancing the source. A deferred reply must still include the entire update, and [its write position](../verification/progress/README.md) must be zero in the new generation. If progress is ambiguous, finish the write on the current owner before trying another handoff.
 
 These bounds apply to rustls queues. They never transfer an application heap, running tasks, parser state, request effects or cache references. The [TCP rollout controller](rollout.md) can keep the host terminating TLS while routing application requests to different handlers. Moving a TLS owner is a separate operation.
 

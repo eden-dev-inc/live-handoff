@@ -34,7 +34,7 @@ use crate::tls::rustls::{
     StreamOwned,
 };
 
-#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
+#[cfg(test)]
 mod test;
 
 /// A failed preparation that retains the original upstream connection.

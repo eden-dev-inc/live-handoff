@@ -12,8 +12,12 @@ use crate::tls::rustls::common_state::DEFAULT_BUFFER_LIMIT;
 use crate::tls::rustls::msgs::codec::{Codec, Reader};
 use crate::tls::rustls::msgs::message::HEADER_SIZE;
 
-#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
+mod limits;
+mod progress;
+#[cfg(test)]
 mod test;
+
+pub(crate) use progress::Output;
 
 /// Per-connection queue sizes in bytes, also used for admission limits.
 ///
@@ -59,24 +63,11 @@ impl BufferPolicy {
 
 // Never identify a control record by guessing from ciphertext. Only a
 // request queued by this owner or rustls's deferred reply is eligible.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Output {
-    Application,
-    Request,
-    Reply,
-    Unsupported,
-}
-
 impl Output {
     // A trailing update has already advanced the write generation. No
     // record in the new generation may have been emitted behind it.
     pub(super) fn valid(self, pending: usize, write: u64) -> bool {
-        match self {
-            Self::Application => pending == 0 || write != 0,
-            Self::Request => pending != 0 && write == 0,
-            Self::Reply => pending >= UPDATE_SIZE && write == 0,
-            Self::Unsupported => false,
-        }
+        progress::valid(self, pending as u64, write, UPDATE_SIZE as u64)
     }
 
     pub(super) fn encode(self, out: &mut Vec<u8>) -> Result<(), Error> {
@@ -142,9 +133,14 @@ impl BufferSizes {
     }
 
     fn fits(self, cap: Self) -> bool {
-        self.partial_record <= cap.partial_record
-            && self.unread_plaintext <= cap.unread_plaintext
-            && self.pending_tls <= cap.pending_tls
+        limits::fits(
+            self.partial_record as u64,
+            self.unread_plaintext as u64,
+            self.pending_tls as u64,
+            cap.partial_record as u64,
+            cap.unread_plaintext as u64,
+            cap.pending_tls as u64,
+        )
     }
 
     // Only called after all three sizes have passed their independent caps.

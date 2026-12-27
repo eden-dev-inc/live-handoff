@@ -26,7 +26,7 @@ use crate::tls::rustls::sync::Arc;
 use crate::tls::rustls::{ClientConfig, NoKeyLog, ProtocolVersion, StreamOwned};
 
 mod state;
-#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
+#[cfg(test)]
 mod test;
 
 // Constructed only after authenticating a continuation of a completed
