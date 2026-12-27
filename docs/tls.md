@@ -15,7 +15,7 @@ One dependency supplies the host API, the TLS implementation and the worker prot
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.4", features = ["tls"] }
+live-handoff = { version = "=0.6.5", features = ["tls"] }
 ```
 
 Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The [fork](../rustls/README.md) compiles as a module in this crate. When migrating from a two-package build, remove the separate dependency and any Cargo patch. Import the configuration through this module in both workers, then rebuild and qualify the pair before deploying. Types from a separately compiled rustls have a different identity. See [local installation](provenance.md#install-from-source) to try a checkout or a verified archive.
@@ -47,6 +47,32 @@ Two more cases exercise the limits of early setup. In `live-misbound` the grant 
 The deliberate hold tests ownership. Its duration is artificial. Use the [timing guide](latency.md) to measure a real pause.
 
 Run [the continuous traffic comparison](tls-measurements.md) to measure pauses separately. The packaged checks repeat all 16 scenarios per role with [metrics](telemetry.md#tls-worker-steps), [logging](logging.md) and a saturated log queue. Each run checks the same socket, reply order and owner. The logging check reconciles each measured duration and result with the corresponding record.
+
+## Interrupted workers
+
+Run `bash scripts/verify-package.sh --tls` to exercise the [recovery cases](../tests/tls_recovery.py) from the crate. Each case uses a new loopback peer, an independently compiled A and B, and one authenticated TLS 1.3 connection. The listener closes before negotiation. The supervisor verifies the peer identity, reply sequence and answering build. There is no reconnect path or request retry in the test.
+
+The supervisor waits for observed boundaries before stopping one of its own workers. In particular, the replacement reports when it reads commit and when it observes exit. The [test observer](../examples/common/tls_recovery.rs) queues these events without performing I/O in the callback. They are evidence for the test only. An event cannot grant socket ownership.
+
+| Case | Interruption | Required outcome |
+| --- | --- | --- |
+| `cancel-setup` | A drops the authenticated channel before parking | A stays active |
+| `peer-loss` | B exits before A tries to park | A refuses preparation and resumes |
+| `boundary-expiry` | The original deadline passes before A parks | A refuses preparation and resumes |
+| `cancel-ready` | B exits after staging and A explicitly rolls back | A resumes |
+| `source-loss` | A exits after staging without committing | B refuses and the peer must reconnect |
+| `signal-error` | B exits after staging and A calls commit anyway | Commit returns an error and consumes A. Recover cold |
+| `missing-report` | A sends commit and exits without notifying the supervisor | Only B can confirm activation and serve |
+| `exit-delay` | A stays alive after B reads commit | Queued requests get no reply until A exits. B then answers each once |
+| `exit-expiry` | A is still alive when B's wait expires | B refuses without reauthorization. Recover cold |
+| `post-commit` | B exits after reading commit, before A exits | Neither worker resumes. Recover cold |
+| `post-activation` | B exits just after activation | A remains retired. Recover cold |
+
+A answers the first four requests in every case. A surviving owner answers eight more on the original connection and exchanges `close_notify`. **Recover cold** means the peer observes closure after the four replies. The host must start a fresh authenticated session if service is still needed. Resolve ambiguous application writes separately. The tests do not replay them. A failed commit call and a missing supervisor report are different observations. Neither authorizes restarting A.
+
+Both roles run with plain workers and with [metrics and logging](logging.md). The checks reconcile the steps and errors reported by workers that exit normally. A forcibly stopped worker cannot flush a final report. The supervisor verifies child exit status, closes its descriptors, removes the local listener and checks the descriptor count after every case. The two deadline tests use four-second local grants. A 30-second watchdog bounds each test before teardown. These deliberate waits do not measure customer latency.
+
+The full package check also runs eight active connections in two groups of four. One request stays open for at least 250 ms. During promotion, its neighbors keep serving on A until the slow reply. During rollback, neighbors can resume on A before that reply. Traffic on the other group must continue. One worker's exit still applies to all its sockets. See [measured worker sizes](tls-measurements.md#one-slow-request) for larger loads.
 
 ## Enroll before the handshake
 
@@ -131,6 +157,10 @@ These bounds apply to rustls queues. They never transfer an application heap, ru
 3. Supply each worker with the same fresh `tls::Grant` independently. Bind a unique nonzero operation, the policy covering the service, tenant and authorization rules, both process IDs, distinct approved executable digests, distinct control certificate pins, the socket cookie and the original client's leaf pin. For an outbound endpoint use `client::Grant` with the upstream server pin too. Use a bounded monotonic deadline. Check identities against your own authority.
 4. Use separate control identities and a fresh Unix connection directly from B to a listener created by A. A socket pair created by the supervisor cannot establish these worker identities. Keep the channel exclusive and impose a setup deadline.
 5. A calls `preflight` and then `prepare_with`, or uses `prepare`, while B calls `receive` with its fresh profile, expected control DNS name and application authorization callback. B rechecks the peer and current policy before readiness and after A exits. Make the callback safe to call twice. Keep the handoff state and certificates out of logs.
+
+### Budget the whole attempt
+
+Use a single monotonic deadline for setup, the wait for a safe boundary, preparation, commit, source exit and activation. Hand each worker the remaining budget. Do not restart it after preflight. Give application reads, writes, authorization callbacks and shutdown their own bounded waits. A grant cannot interrupt a blocking host callback. Keep a supervisor deadline for reaping a failed worker and confirming the final owner. If activation expires after commit, fence the old worker and require a fresh connection.
 
 ## Commit and recovery
 

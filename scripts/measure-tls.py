@@ -63,7 +63,7 @@ def worker(binary, role, side, mode, number, size):
                     proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     proc.kill()
-                    proc.wait()
+                    proc.wait(timeout=5)
 
 
 class DuplicateReply(ValueError):
@@ -393,7 +393,20 @@ def drive(selector, groups, targets, row):
     return durations
 
 
-def trial(builds, role, count, mode, trial_id, size, per_client, targets=None):
+def check_overlap(row):
+    """Check ownership during a delayed request, without an RTT target."""
+    if row["sibling_replies_during_slow"] == 0:
+        raise RuntimeError("The delayed request blocked its neighbors")
+    if row["connections"] > row["group_size"] and row["other_replies_first_group"] == 0:
+        raise RuntimeError("No other group made progress during the first transition")
+    if row["mode"] == "slow-rollback":
+        if row["resumed_siblings_during_slow"] == 0:
+            raise RuntimeError("No neighboring request resumed after cancellation")
+    elif row["commits_before_slow_reply"] or row["resumed_siblings_during_slow"]:
+        raise RuntimeError("The source retired a neighbor before the delayed reply")
+
+
+def trial(builds, role, count, mode, trial_id, size, per_client, targets=None, *, check_slow=False):
     row = dict(role=role, connections=count, group_size=min(count, size), mode=mode,
                trial=trial_id)
     groups = []
@@ -420,6 +433,8 @@ def trial(builds, role, count, mode, trial_id, size, per_client, targets=None):
                 row["live_replies"] = sum(p.phases["live_replies"] for p in peers)
                 row["live_sockets"] = sum(p.phases["live_replies"] > 0 for p in peers)
                 row["cleanup_ns"] = quantiles(g.cleanup_ns for g in groups)
+            if check_slow and mode in {"slow", "slow-rollback"}:
+                check_overlap(row)
             if per_client:
                 for index, p in enumerate(peers):
                     print(json.dumps(dict(index=index, samples=len(p.samples), rtt_ns=quantiles(p.samples),
@@ -455,6 +470,8 @@ def main(args):
     if not (1 <= args.group_size <= 128 and 1 <= args.trials <= 100
             and all(1 <= n <= 4096 for n in args.connections)):
         raise ValueError("invalid workload")
+    if args.check_slow and min(args.group_size, max(args.connections)) < 2:
+        raise ValueError("The slow check needs at least two connections on one source")
     if args.per_client and not args.per_client.is_absolute():
         raise ValueError("use an absolute --per-client path outside the temporary package directory")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -477,12 +494,12 @@ def main(args):
                 for index in range(1, args.trials + 1):
                     def run(mode, targets=None):
                         return trial(builds, role, count, mode, index, args.group_size,
-                                     per_client, targets)
+                                     per_client, targets, check_slow=args.check_slow)
                     # Match the baseline duration to each real promotion wave.
                     schedule = run("promote")
                     run("baseline", schedule)
                     run("rollback")
-                    if index == 1 and count == 256:
+                    if index == 1 and (count == 256 or (args.check_slow and count > 1)):
                         run("slow")
                         run("slow-rollback")
 
@@ -497,4 +514,6 @@ if __name__ == "__main__":
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--roles", choices=("server", "client"), nargs="+", default=["server", "client"])
     parser.add_argument("--per-client", type=Path, help="new private file for individual distributions")
+    parser.add_argument("--check-slow", action="store_true",
+                        help="check progress around one delayed request at each multi-socket load")
     main(parser.parse_args())

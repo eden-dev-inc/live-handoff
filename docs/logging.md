@@ -6,13 +6,15 @@ For TLS handoff, pass the **logging-enabled** handle to the [local TLS profile](
 
 A `tls_server_preflight` record describes live control setup. `tls_server_promote_pause` or `tls_server_rollback_pause` reports one completed pause supplied by the host. `tls_server_refused_pause` records successful recovery after a refusal. `LH101` with `tls_server_failed_attempt` records time to failure with no confirmed owner. `tls_server_cleanup` covers deferred work. Outbound steps have the `tls_client_` prefix. Setup failure alone has no pause record. The [host reporting example](telemetry.md#tls-worker-steps) explains the clock and dispatch boundaries.
 
+During [worker interruption](tls.md#interrupted-workers), `LH101` for `tls_server_commit` means a source observed an error after relinquishing ownership. A failed `tls_server_wait_for_exit` means B cannot activate. The same rules apply to `tls_client_` steps. Treat absent records from an interrupted worker as unknown. A log entry cannot authorize a rollback.
+
 ## Wire the application
 
 Enable structured events on the dependency in your application's `Cargo.toml`. Add `"shardmap"` to the feature list for a retained cache.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.4", features = ["logging"] }
+live-handoff = { version = "=0.6.5", features = ["logging"] }
 ```
 
 The host chooses its writer at startup. If it has already configured Eden Logger, keep that configuration. Register a single metric group per runtime. Use the **returned** handle for the rollout, TCP upgrade and reception APIs. An existing controller keeps its original settings.

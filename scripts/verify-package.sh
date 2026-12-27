@@ -75,6 +75,7 @@ expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
+    "examples/common/tls_recovery.rs", "tests/tls_recovery.py",
     "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
     "docs/tls-measurements.md", "docs/tls-16-per-worker.jsonl", "docs/tls-64-per-worker.jsonl",
     "src/tls.rs", "docs/tls.md", "examples/tls.rs", "scripts/verify-tls.py",
@@ -408,6 +409,9 @@ EOF
 done
 if [[ "$scope" == full || "$scope" == tls ]]; then
     timeout 60s python3 -IB "$name/tests/tls_traffic.py"
+    for profile in plain logging; do
+        timeout 180s python3 -IB "$name/tests/tls_recovery.py" "a/worker-$profile" "b/worker-$profile" "$profile"
+    done
     for profile in plain telemetry logging pressure; do
         binary=$profile
         if [[ "$binary" == pressure ]]; then binary=logging; fi
@@ -422,7 +426,7 @@ fi
 if [[ "$scope" == full ]]; then
     # Check overlap and ownership on both sides without imposing a CI timing target.
     timeout 180s python3 -I "$name/scripts/measure-tls.py" load-a/worker load-b/worker \
-        --connections 1 8 --group-size 4 --trials 1
+        --connections 1 8 --group-size 4 --trials 1 --check-slow
 fi
 if [[ "$scope" == tls ]]; then exit 0; fi
 a=$stage/a/target/release/examples

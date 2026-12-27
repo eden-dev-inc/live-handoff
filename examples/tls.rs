@@ -11,6 +11,8 @@ pub mod host;
 
 #[path = "common/tls_fixture.rs"]
 mod tls_fixture;
+#[path = "common/tls_recovery.rs"]
+mod tls_recovery;
 use live_handoff::tls::{
     self, BufferSizes, Prepared, Refused,
     client::{self, Client},
@@ -25,7 +27,9 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::os::fd::AsFd;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::time::Instant;
 use tls_fixture::{Result, TIMEOUT, approved, certificate, client_config, read, server_config};
+use tls_recovery::Witness;
 
 // The two builds add their version to each byte so the peer can verify
 // exactly which worker processed a request and detect gaps or duplicates.
@@ -68,6 +72,7 @@ fn source<T: Read + Write, G: Send, W: Send>(
     mut owner: T,
     grant: G,
     actions: Actions<T, G, W>,
+    deadline: Instant,
     preflight: Option<
         impl FnOnce(UnixStream, ServerConfig, G) -> std::result::Result<W, tls::Error> + Send,
     >,
@@ -114,6 +119,16 @@ fn source<T: Read + Write, G: Send, W: Send>(
         host.write_all(b"H")?;
         // Advance the original connection again *after* authentication.
         serve(&mut owner, 1)?;
+        if case == "cancel-setup" {
+            drop(warmed);
+            host.write_all(b"R")?;
+            return finish(owner, actions.close);
+        }
+        if case == "boundary-expiry" {
+            // Wait out the original grant, without refreshing its deadline.
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            assert!(Instant::now() >= deadline);
+        }
         boundary(&mut owner)?;
         host.write_all(b"S")?;
         (actions.prepare_with)(owner, warmed)
@@ -129,12 +144,38 @@ fn source<T: Read + Write, G: Send, W: Send>(
         Err(refusal) if case == "misbound" && refusal.reason == tls::Error::Unauthorized => {
             refusal.resume()
         }
+        Err(refusal) if case == "peer-loss" && refusal.reason == tls::Error::Unauthorized => {
+            refusal.resume()
+        }
+        Err(refusal) if case == "boundary-expiry" && refusal.reason == tls::Error::Channel => {
+            refusal.resume()
+        }
         Err(refusal) if case == "refuse" => refusal.resume(),
         Err(refusal) => return Err(reason(refusal.reason).into()),
         Ok(ready) if case == "rollback" => ready.rollback(),
+        Ok(ready) if matches!(case, "cancel-ready" | "source-loss" | "signal-error") => {
+            // Both sides are parked. The supervisor interrupts exactly one
+            // worker before telling a surviving source what to do.
+            host.write_all(b"Y")?;
+            match (case, read::<1>(host)?) {
+                ("cancel-ready", [b'R']) => ready.rollback(),
+                ("signal-error", [b'C']) => {
+                    // The receiver has exited. Even a local refusal to send
+                    // consumes this owner. Never attempt rollback here.
+                    assert_eq!(ready.commit(), Err(tls::Error::Unauthorized));
+                    host.write_all(b"U")?;
+                    return Ok(());
+                }
+                _ => return Err("unexpected recovery instruction".into()),
+            }
+        }
         Ok(ready) => {
             // No recovery to A is safe from this point, even on error.
             ready.commit().map_err(reason)?;
+            if case == "missing-report" {
+                // The supervisor must reconcile B without a result from A.
+                return Ok(());
+            }
             host.write_all(b"C")?;
             // The test supervisor holds A alive briefly to check B cannot serve.
             assert_eq!(&read::<1>(host)?, b"X");
@@ -150,8 +191,27 @@ fn successor<T: Read + Write>(
     case: &str,
     result: std::result::Result<T, tls::Error>,
     close: fn(&mut T),
+    witness: Witness,
+    checks: usize,
+    deadline: Instant,
 ) -> Result<()> {
+    witness.finish()?;
+    match case {
+        "cancel-setup" | "boundary-expiry" => assert_eq!(checks, 0),
+        "source-loss" | "exit-expiry" => assert_eq!(checks, 1),
+        "missing-report" | "exit-delay" | "post-activation" | "revoked" => assert_eq!(checks, 2),
+        _ => {}
+    }
     let mut active = match result {
+        Err(tls::Error::Channel) if case == "exit-expiry" => {
+            assert!(Instant::now() >= deadline);
+            return Ok(host.write_all(b"N")?);
+        }
+        Err(tls::Error::Channel)
+            if matches!(case, "cancel-setup" | "boundary-expiry" | "source-loss") =>
+        {
+            return Ok(host.write_all(b"N")?);
+        }
         Err(tls::Error::Unauthorized) if matches!(case, "refuse" | "revoked" | "declined") => {
             return Ok(host.write_all(b"N")?);
         }
@@ -179,11 +239,17 @@ fn main() -> Result<()> {
             .map_err(|_| "run this worker through the TLS supervisor")?;
     let live = case.starts_with("live-");
     let case = case.strip_prefix("live-").unwrap_or(&case);
+    let interrupted = case.strip_prefix("interrupt-");
+    let case = interrupted.unwrap_or(case);
     let socket = TcpStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     let mut host = UnixStream::from(io::stdout().as_fd().try_clone_to_owned()?);
     host.set_read_timeout(Some(TIMEOUT))?;
     host.set_write_timeout(Some(TIMEOUT))?;
-    let grant = approved(&mut host)?;
+    let mut grant = approved(&mut host)?;
+    if matches!(case, "boundary-expiry" | "exit-expiry") {
+        grant.connection.deadline = Instant::now() + std::time::Duration::from_secs(4);
+    }
+    let deadline = grant.connection.deadline;
     let name = DnsName::try_from("localhost")?;
     let source_name = ServerName::try_from("localhost")?;
     let is_source = side == "source";
@@ -196,6 +262,12 @@ fn main() -> Result<()> {
             16
         },
     );
+    #[cfg(feature = "telemetry")]
+    let mut observer: Option<std::sync::Arc<dyn tls::Observer>> =
+        Some(std::sync::Arc::new(observations.metrics.clone()));
+    #[cfg(not(feature = "telemetry"))]
+    let mut observer = None;
+    let witness = Witness::start(&host, case, is_source, &mut observer)?;
     let mut policy = grant.connection.policy;
     if !is_source && (case == "declined" || (!live && case == "refuse")) {
         policy[0] ^= 1; // The replacement requires a different service policy.
@@ -230,8 +302,10 @@ fn main() -> Result<()> {
                 _ => Ok(p),
             })
             .map_err(reason)?;
-        #[cfg(feature = "telemetry")]
-        let profile = profile.with_observer(std::sync::Arc::new(observations.metrics.clone()));
+        let profile = match observer {
+            Some(sink) => profile.with_observer(sink),
+            None => profile,
+        };
         if is_source {
             let old = Server::new(profile.clone(), socket).map_err(reason)?;
             source(
@@ -246,6 +320,7 @@ fn main() -> Result<()> {
                     prepare: Server::prepare,
                     prepare_with: Server::prepare_with,
                 },
+                deadline,
                 live.then_some(move |direct, config, grant| {
                     profile.preflight(direct, config, grant)
                 }),
@@ -260,10 +335,15 @@ fn main() -> Result<()> {
                 grant.connection,
                 authorize,
             );
-            if case == "revoked" {
-                assert_eq!(checks.get(), 2);
-            }
-            successor(&mut host, case, new, Server::send_close_notify)
+            successor(
+                &mut host,
+                case,
+                new,
+                Server::send_close_notify,
+                witness,
+                checks.get(),
+                deadline,
+            )
         }
     } else {
         let profile = client::Profile::new(client_config("app", "client")?, name, policy)
@@ -273,8 +353,10 @@ fn main() -> Result<()> {
                 _ => Ok(p),
             })
             .map_err(reason)?;
-        #[cfg(feature = "telemetry")]
-        let profile = profile.with_observer(std::sync::Arc::new(observations.metrics.clone()));
+        let profile = match observer {
+            Some(sink) => profile.with_observer(sink),
+            None => profile,
+        };
         if is_source {
             let old = Client::new(profile.clone(), socket).map_err(reason)?;
             source(
@@ -289,6 +371,7 @@ fn main() -> Result<()> {
                     prepare: Client::prepare,
                     prepare_with: Client::prepare_with,
                 },
+                deadline,
                 live.then_some(move |direct, config, grant| {
                     profile.preflight(direct, config, grant)
                 }),
@@ -303,14 +386,21 @@ fn main() -> Result<()> {
                 grant,
                 authorize,
             );
-            if case == "revoked" {
-                assert_eq!(checks.get(), 2);
-            }
-            successor(&mut host, case, new, Client::send_close_notify)
+            successor(
+                &mut host,
+                case,
+                new,
+                Client::send_close_notify,
+                witness,
+                checks.get(),
+                deadline,
+            )
         }
     }?;
+    // An interrupted exchange can lack an owner report. Export the
+    // observed phases on normal exit without inventing a pause interval.
     #[cfg(feature = "telemetry")]
-    {
+    if interrupted.is_none() {
         // The supervisor times the two notifications on its own monotonic
         // clock. It supplies these observations after the ownership decision.
         use live_handoff::telemetry::TlsOutcome;

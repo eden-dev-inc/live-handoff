@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.5
+
+The [recovery tests](docs/tls.md#interrupted-workers) interrupt both TLS roles during setup, staging, commit and activation. The original peer checks which build answered or observes closure when a fresh connection is required. [PR #11](https://github.com/eden-dev-inc/live-handoff/pull/11)
+
 ### 0.6.4
 
 The [queue limits](verification/limits/README.md) and [write progress](verification/progress/README.md) checks now have proofs over unsigned byte counts. The packaged TLS tests use fresh local identities to exercise partial records, short writes, pending updates and refusals. [PR #10](https://github.com/eden-dev-inc/live-handoff/pull/10)

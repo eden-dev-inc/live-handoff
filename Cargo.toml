@@ -1,6 +1,6 @@
 [package]
 name = "live-handoff"
-version = "0.6.4"
+version = "0.6.5"
 build = "rustls/build.rs"
 edition = "2024"
 rust-version = "1.93"
