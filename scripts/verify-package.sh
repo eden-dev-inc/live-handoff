@@ -92,6 +92,12 @@ expected = {
     "src/rollout/routing.rs", "verification/routing/README.md", "verification/routing/verify.py",
     "verification/routing/Spec.lean", "verification/routing/Proof.lean",
     "verification/routing/request.json", "verification/routing/sources.json",
+    "src/rollout/identity.rs", "verification/identity/README.md", "verification/identity/verify.py",
+    "verification/identity/Spec.lean", "verification/identity/Proof.lean",
+    "verification/identity/request.json", "verification/identity/sources.json",
+    "src/rollout/promotion.rs", "verification/promotion/README.md", "verification/promotion/verify.py",
+    "verification/promotion/Spec.lean", "verification/promotion/Proof.lean",
+    "verification/promotion/request.json", "verification/promotion/sources.json",
     "verification/anneal.py", "verification/tls/README.md", "verification/tls/verify.py",
     "verification/tls/Spec.lean", "verification/tls/Proof.lean",
     "verification/tls/request.json", "verification/tls/sources.json",
@@ -210,7 +216,7 @@ for dep in manifest["dependencies"].values():
 print(len(entries), "verified package files")
 PY
 
-for proof in confirmation routing tls; do
+for proof in confirmation routing identity promotion tls; do
     python3 -IB "$stage/$name/verification/$proof/verify.py" --check-source
 done
 

@@ -23,6 +23,9 @@ def inputs():
     src = ROOT / "src"
     parts = {
         "confirmation.rs": (src / "rollout/confirmation.rs").read_bytes(),
+        "identity.rs": (src / "rollout/identity.rs").read_bytes(),
+        "Rollout::fence": fragment(src / "rollout.rs", b"    pub fn fence(", b"\n    }\n"),
+        **anneal.proof_files(HERE),
         "Owner": fragment(
             src / "gate.rs",
             b"#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub enum Owner {",
@@ -39,7 +42,7 @@ def inputs():
     return {
         "lib.rs": parts["Owner"] + b"\nmod confirmation;\n",
         "confirmation.rs": parts["confirmation.rs"],
-        **anneal.proof_files(HERE),
+        **{name: parts[name] for name in ("Spec.lean", "Proof.lean", "request.json")},
     }
 
 

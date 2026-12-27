@@ -13,6 +13,8 @@ Follow the [quickstart](README.md#try-it-locally) for prerequisites. CI uses Rus
 ```sh
 python3 -IB verification/confirmation/verify.py --check-source
 python3 -IB verification/routing/verify.py --check-source
+python3 -IB verification/identity/verify.py --check-source
+python3 -IB verification/promotion/verify.py --check-source
 python3 -IB verification/tls/verify.py --check-source
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
@@ -32,7 +34,7 @@ cargo publish --locked --dry-run --registry crates-io
 
 Run `bash scripts/verify-package.sh --canary` from a clean checkout for just the two-build rollout demo. The full check also covers transport policies, cache retention and TLS. Run `bash scripts/verify-package.sh --tls` with the OpenSSL CLI for just the [TLS scenarios](docs/tls.md). Verify changes to the fork against its [source and update notes](rustls/README.md). For local comparisons, run `bash scripts/verify-package.sh --latency` and follow [the measurement guide](docs/latency.md). For TLS performance, follow [the workload guide](docs/tls-measurements.md). The ordinary verifier runs a small correctness check of the timing driver with both roles. These commands leave the registry unchanged.
 
-The source checks compare the reviewed inputs without running Lean. If the Rust or proof inputs change, review the statement, update the affected pins and reproduce the corresponding [routing](verification/routing/README.md), [confirmation](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) or [TLS](verification/tls/README.md) proof. Run each negative example and repeat all proofs from the single unpacked archive before release. Keep generated receipts and build paths private. No proof tool is needed by library consumers.
+The source checks compare the reviewed inputs without running Lean. If the Rust or proof inputs change, review the statement, update the affected pins and reproduce the corresponding [identity](verification/identity/README.md), [promotion](verification/promotion/README.md), [routing](verification/routing/README.md), [confirmation](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) or [TLS](verification/tls/README.md) proof. Run each negative example and repeat all proofs from the single unpacked archive before release. Keep generated receipts and build paths private. No proof tool is needed by library consumers.
 
 Explain changes to compatibility or recovery. Avoid new dependencies on the ordinary read and write path. The verification workflow runs on GitHub-hosted Linux with read-only repository access. Pull requests from forks run the checks without uploading a review archive.
 

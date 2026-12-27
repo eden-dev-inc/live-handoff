@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.3
+
+The [final transfer checks](verification/promotion/README.md) cover sealing, draining, operation identity and confirmation. Once a transfer is uncertain, a reply for a different operation cannot resolve it. Only a matching successor report can finish that handoff. [PR #9](https://github.com/eden-dev-inc/live-handoff/pull/9)
+
 ### 0.6.2
 
 The [request routing proof](verification/routing/README.md) checks that a busy connection cannot start another request. Preview and admission share the same decision. A pause, rollback or new selection can change future work while the active exchange keeps its handler. [PR #8](https://github.com/eden-dev-inc/live-handoff/pull/8)

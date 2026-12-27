@@ -12,6 +12,8 @@
 
 mod confirmation;
 mod health;
+mod identity;
+mod promotion;
 mod routing;
 #[cfg(test)]
 mod tests;
@@ -295,6 +297,46 @@ impl State {
             Health::Healthy => Ok(()),
             reason => Err(Refusal::Health(reason)),
         }
+    }
+
+    // None seals the current full wave. Only a subsequent call with a
+    // separate authorized operation may start the ownership transfer.
+    fn transfer(&mut self, handoff: Option<Operation>) -> Result<(), Refusal> {
+        use promotion::{Action, Stage};
+        let now = self.refresh();
+        let stage = match (self.phase, handoff) {
+            (Phase::Rolling, None) => Stage::Seal,
+            (Phase::Sealed, Some(_)) => Stage::Promote,
+            _ => Stage::Refuse,
+        };
+        let health = self.observations.health();
+        let eligible = handoff.is_some_and(|op| {
+            identity::decide(
+                identity::Rule::Newer,
+                self.operation.id,
+                self.operation.profile,
+                op.id,
+                op.profile,
+            )
+        });
+        let next = match promotion::decide(
+            stage,
+            now < self.expires,
+            self.percent == 100,
+            self.in_flight == 0,
+            health == Health::Healthy,
+            eligible,
+        ) {
+            Action::WrongPhase => return Err(Refusal::Phase(self.phase)),
+            Action::PartialWave => return Err(Refusal::PartialWave),
+            Action::InFlight => return Err(Refusal::InFlight),
+            Action::Unhealthy => return Err(Refusal::Health(health)),
+            Action::WrongOperation => return Err(Refusal::Operation),
+            Action::Seal => Phase::Sealed,
+            Action::Promote => Phase::Promoting(handoff.ok_or(Refusal::Operation)?),
+        };
+        self.transition(next);
+        Ok(())
     }
 
     // Preview computes the next boundary without changing the current request.
@@ -590,39 +632,14 @@ impl Rollout {
     /// Close new work only for final ownership transfer. Wait outside the
     /// controller for admitted work to finish and prepare the handoff.
     pub fn seal(&self) -> Result<(), Refusal> {
-        self.control(Step::Seal, |s| {
-            s.refresh();
-            if s.phase != Phase::Rolling {
-                return Err(Refusal::Phase(s.phase));
-            }
-            if s.percent != 100 {
-                return Err(Refusal::PartialWave);
-            }
-            s.healthy()?;
-            s.transition(Phase::Sealed);
-            Ok(())
-        })
+        self.control(Step::Seal, |s| s.transfer(None))
     }
 
     /// Recheck the gate immediately before the host's ownership decision.
     /// Supply a separately authorized, newer operation with the same profile.
     /// After success no timer or rollback can reopen A during uncertainty.
     pub fn promote(&self, handoff: Operation) -> Result<(), Refusal> {
-        self.control(Step::Promote, |s| {
-            s.refresh();
-            if s.phase != Phase::Sealed {
-                return Err(Refusal::Phase(s.phase));
-            }
-            if s.in_flight != 0 {
-                return Err(Refusal::InFlight);
-            }
-            s.healthy()?;
-            if handoff.profile != s.operation.profile || handoff.id <= s.operation.id {
-                return Err(Refusal::Operation);
-            }
-            s.transition(Phase::Promoting(handoff));
-            Ok(())
-        })
+        self.control(Step::Promote, |s| s.transfer(Some(handoff)))
     }
 
     /// Reconcile the exact handoff using the host's authoritative outcome.
@@ -636,7 +653,14 @@ impl Rollout {
                 Phase::Unconfirmed(op) => (op, true),
                 _ => return Err(Refusal::Phase(s.phase)),
             };
-            let phase = match confirmation::decide(expected == handoff, unconfirmed, owner) {
+            let same = identity::decide(
+                identity::Rule::Exact,
+                expected.id,
+                expected.profile,
+                handoff.id,
+                handoff.profile,
+            );
+            let phase = match confirmation::decide(same, unconfirmed, owner) {
                 Decision::WrongOperation => return Err(Refusal::Operation),
                 Decision::RefuseSource => return Err(Refusal::Phase(s.phase)),
                 Decision::RollBack => Phase::RolledBack,

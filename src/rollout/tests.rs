@@ -481,6 +481,110 @@ fn stale_and_repeated_confirmations_cannot_reopen_the_source() {
 }
 
 #[test]
+fn final_identity_uses_both_full_width_fields_after_fencing() {
+    let root = Operation {
+        id: 1,
+        profile: u64::MAX,
+    };
+    let final_op = Operation {
+        id: (1 << 63) | 1,
+        ..root
+    };
+    let r = Rollout::new(root, Instant::now() + Duration::from_secs(600), LIMITS)
+        .expect("valid approval");
+    let mut peer = r.register(None).expect("admit connection");
+    r.advance(&Wave::BlueGreen).expect("full wave");
+    healthy(&r, &mut peer);
+    assert_eq!(r.promote(final_op), Err(Refusal::Phase(Phase::Rolling)));
+    r.seal().expect("healthy full wave");
+    let other = Operation {
+        profile: final_op.profile >> 1,
+        ..final_op
+    };
+    assert_eq!(r.promote(other), Err(Refusal::Operation));
+    r.promote(final_op)
+        .expect("new operation crosses the signed boundary");
+    r.fence();
+    for stale in [
+        root,
+        other,
+        Operation {
+            id: u64::MAX,
+            ..root
+        },
+    ] {
+        assert_eq!(r.confirm(stale, Owner::Successor), Err(Refusal::Operation));
+        r.fence();
+        assert_eq!(r.status().phase, Phase::Unconfirmed(final_op));
+        assert!(r.confirm(final_op, Owner::Source).is_err());
+        assert!(peer.begin().is_err());
+    }
+    r.confirm(final_op, Owner::Successor)
+        .expect("exact successor");
+    r.fence();
+    assert_eq!(r.status().phase, Phase::Promoted(final_op));
+}
+
+#[test]
+fn an_identifier_at_the_limit_cannot_wrap_to_a_new_transfer() {
+    let root = Operation {
+        id: u64::MAX,
+        ..RUN
+    };
+    let r = Rollout::new(root, Instant::now() + Duration::from_secs(600), LIMITS)
+        .expect("valid approval");
+    let mut peer = r.register(None).expect("admit connection");
+    r.advance(&Wave::BlueGreen).expect("full wave");
+    healthy(&r, &mut peer);
+    r.seal().expect("healthy full wave");
+    for id in [0, 1, u64::MAX - 1, u64::MAX] {
+        assert_eq!(r.promote(Operation { id, ..root }), Err(Refusal::Operation));
+        assert_eq!(r.status().phase, Phase::Sealed);
+    }
+    r.rollback().expect("pre-transfer cancellation");
+    exchange(&mut peer, Source);
+}
+
+#[test]
+fn transfer_variants_match_the_proof_tags() {
+    use identity::Rule;
+    use promotion::{Action, Stage};
+    assert_eq!([Rule::Exact, Rule::Newer].map(|x| x as usize), [0, 1]);
+    assert_eq!(
+        [Stage::Refuse, Stage::Seal, Stage::Promote].map(|x| x as usize),
+        [0, 1, 2]
+    );
+    assert_eq!(
+        [
+            Action::WrongPhase,
+            Action::PartialWave,
+            Action::InFlight,
+            Action::Unhealthy,
+            Action::WrongOperation,
+            Action::Seal,
+            Action::Promote
+        ]
+        .map(|x| x as usize),
+        [0, 1, 2, 3, 4, 5, 6]
+    );
+    assert_eq!(
+        [Owner::Source, Owner::Unconfirmed, Owner::Successor].map(|x| x as usize),
+        [0, 1, 2]
+    );
+    assert_eq!(
+        [
+            Decision::WrongOperation,
+            Decision::RefuseSource,
+            Decision::RollBack,
+            Decision::Wait,
+            Decision::Promote
+        ]
+        .map(|x| x as usize),
+        [0, 1, 2, 3, 4]
+    );
+}
+
+#[test]
 fn sealing_does_not_extend_the_approval_or_observations() {
     let (r, mut peer) = sealed();
     lock(&r.state).expires = Instant::now();

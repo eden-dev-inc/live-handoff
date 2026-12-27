@@ -27,7 +27,7 @@ def proof_files(here):
     return {name: (here / name).read_bytes() for name in ("Spec.lean", "Proof.lean", "request.json")}
 
 
-def check_receipt(directory, staged, selected, edition):
+def check_receipt(directory, staged, selected, edition, profile=2):
     for name, data in staged.items():
         if (directory / name).read_bytes() != data:
             raise SystemExit(f"Changed verification input: {name}")
@@ -46,7 +46,7 @@ def check_receipt(directory, staged, selected, edition):
         and receipt["request_sha256"] == digest((artifacts / "request.json").read_bytes())
         and receipt["capture_sha256"] == digest(capture)
         and compiler_output["configuration"] == receipt["configuration"]
-        and compiler_output["program"]["mir_profile_version"] == 2
+        and compiler_output["program"]["mir_profile_version"] == profile
         and compiler_output["compiler"]["commit"] == RUSTC_COMMIT
         and receipt["configuration"]["target"] == "x86_64-unknown-linux-gnu"
         and receipt["configuration"]["edition"] == edition
@@ -74,7 +74,7 @@ def check_receipt(directory, staged, selected, edition):
             raise SystemExit(f"Anneal checked a different {name} module")
 
 
-def verify(output, load_inputs, selected, edition, roots):
+def verify(output, load_inputs, selected, edition, roots, *, profile=2):
     staged = load_inputs()
     if output is None:
         print(f"{selected} sources match the reviewed pins. No proof was run.")
@@ -93,7 +93,7 @@ def verify(output, load_inputs, selected, edition, roots):
          "--receipt-out", "receipt.json", "--artifacts", "artifacts"],
         cwd=output, check=True,
     )
-    check_receipt(output, staged, selected, edition)
+    check_receipt(output, staged, selected, edition, profile)
     if load_inputs() != staged:
         raise SystemExit("Verification inputs changed during the proof")
     print(f"Confirmed {selected}. Keep {output / 'receipt.json'} with its inputs.")

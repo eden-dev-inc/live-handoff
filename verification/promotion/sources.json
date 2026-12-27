@@ -1,0 +1,9 @@
+{
+  "Proof.lean": "9fc00654a4a06595b6b29fefed063322c2e062f678f5ce3e806550c785bf0b74",
+  "Spec.lean": "43f10c20e46d03d9a7195195bdd017fdbc5646984103d687a763e5a4fe7f9451",
+  "promotion.rs": "901009c89ef976b21fcf6a82e0b2312a75f54e1ec7aaba97c6ce4c016d274111",
+  "request.json": "6c8ae3c9fa02b8544ccb7e7fb98fdf3ba5ba1e4319f6d4852fa5363ec117e254",
+  "src/rollout.rs": "ae80b77081b8a0786be968e70da960a5232e47bba7ae2d77fa27ddefb192d091",
+  "src/rollout/health.rs": "0715fa7e570824dd4bf5e33d5d1f96483998d738987b42cc6555160b297da661",
+  "src/rollout/identity.rs": "3f152aa13b34738954f8facc86a09bf7fe19c3702f01d695b85dcb64d910b5ad"
+}
