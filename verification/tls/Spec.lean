@@ -6,23 +6,41 @@ public import Trusted.MirSemantics
 
 namespace Spec
 
--- The variant tags below follow activation.rs. A successful check advances
--- by one step. Authorization only permits installation of the pending state.
+-- These are the inputs and output discriminants of activation::decide.
+-- Resolve takes the caller's commit intent. Other checks report an effect.
 inductive Check where
-  | commit
-  | sourceExit
-  | authorization
+  | commit | sourceExit | authorization | preflight | stage | resolve | signal
 
 def tag : Check → Nat
   | .commit => 0
   | .sourceExit => 1
   | .authorization => 2
+  | .preflight => 3
+  | .stage => 4
+  | .resolve => 5
+  | .signal => 6
 
 def required (check : Check) (passed : Bool) : Nat :=
-  if passed then tag check + 1 else 0
+  match check with
+  | .commit => if passed then 1 else 0
+  | .sourceExit => if passed then 2 else 0
+  | .authorization => if passed then 3 else 0
+  | .preflight => if passed then 5 else 4
+  | .stage => if passed then 6 else 7
+  | .resolve => if passed then 8 else 7
+  | .signal => if passed then 10 else 9
+
+inductive Gate where
+  | commit | sourceExit | authorization
+
+def Gate.check : Gate → Check
+  | .commit => .commit
+  | .sourceExit => .sourceExit
+  | .authorization => .authorization
 
 inductive Receiver where
-  | checking (check : Check)
+  | waiting
+  | checking (gate : Gate)
   | refused
   | installing
   | serving
@@ -33,48 +51,69 @@ def dispatch : Nat → Receiver
   | 3 => .installing
   | _ => .refused
 
--- A local send error is ambiguous. In either case the source gave up its
--- owner before attempting to signal commit. A valid signal can still arrive.
+-- The original endpoint is live throughout preflight. A staged endpoint
+-- belongs to the prepared handle. Only a signal outcome can follow release.
 inductive Source where
-  | parked
-  | resumed
+  | live | ready | kept | parked | resumed | relinquished
   | released (sendSucceeded : Bool)
-  | gone
+  | gone | invalid
+
+def sourceAction : Nat → Source
+  | 4 => .kept
+  | 5 => .ready
+  | 6 => .parked
+  | 7 => .resumed
+  | 8 => .relinquished
+  | 9 => .released false
+  | 10 => .released true
+  | _ => .invalid
 
 def released : Source → Prop
-  | .released _ | .gone => True
+  | .relinquished | .released _ | .gone => True
   | _ => False
 
--- The channel and pidfd must report truthful observations about the same
--- operation. Policy approval is an external input and can fail at any time.
-def possible (s : Source) : Check → Prop
+-- A signal may arrive while the sender is in the call or despite a local
+-- error. The channel and pidfd must identify the same grant and worker.
+def possible (s : Source) : Gate → Prop
   | .commit => released s
   | .sourceExit => s = .gone
   | .authorization => True
 
--- One grant, two workers. The history records successful receiver checks,
--- newest first. Source exit may precede the successor reading the signal.
-inductive Trace : Source → Bool → Receiver → List Check → Prop where
-  | staged : Trace .parked false (.checking .commit) []
-  | rollback {r h} : Trace .parked false r h → Trace .resumed false r h
-  | attempt {r h} (ok : Bool) : Trace .parked false r h → Trace (.released ok) true r h
-  | exit {ok r h} : Trace (.released ok) true r h → Trace .gone true r h
-  | fail {s b c h} : Trace s b (.checking c) h → Trace s b (dispatch (required c false)) h
+-- A single grant, with one-call or split preparation. The flag records the
+-- irrevocable decision independently of the actions returned by the source.
+inductive Trace : Source → Bool → Receiver → List Gate → Prop where
+  | start : Trace .live false .waiting []
+  | setup (ok : Bool) : Trace .live false .waiting [] →
+      Trace (sourceAction (required .preflight ok)) false .waiting []
+  | cancel : Trace .ready false .waiting [] → Trace .kept false .waiting []
+  | prepare {s} (ok : Bool) : Trace s false .waiting [] → (s = .live ∨ s = .ready) →
+      Trace (sourceAction (required .stage ok)) false (if ok then .checking .commit else .refused) []
+  | resolve {r h} (commit : Bool) : Trace .parked false r h →
+      Trace (sourceAction (required .resolve commit)) commit r h
+  | signal {r h} (ok : Bool) : Trace .relinquished true r h →
+      Trace (sourceAction (required .signal ok)) true r h
+  | exit {s r h} : Trace s true r h → Trace .gone true r h
+  | fail {s b c h} : Trace s b (.checking c) h →
+      Trace s b (dispatch (required c.check false)) h
   | pass {s b c h} : Trace s b (.checking c) h → possible s c →
-      Trace s b (dispatch (required c true)) (c :: h)
+      Trace s b (dispatch (required c.check true)) (c :: h)
   | installed {s b h} : Trace s b .installing h → Trace s b .serving h
   | failedInstall {s b h} : Trace s b .installing h → Trace s b .refused h
 
-def complete : List Check := [.authorization, .sourceExit, .commit]
+def complete : List Gate := [.authorization, .sourceExit, .commit]
 
--- The safety claim includes witnesses for rollback and successful installation
--- so it cannot be met by a gate that always rejects a transfer.
+-- Progress witnesses rule out vacuous safety by refusing all handoffs.
 def ownership : Prop :=
   (∀ s attempted r h, Trace s attempted r h →
+    s ≠ .invalid ∧
+    (attempted = true ↔ released s) ∧
     (attempted = true → s ≠ .resumed) ∧
     (r = .serving → s = .gone ∧ attempted = true ∧ h = complete) ∧
     ¬ (s = .resumed ∧ r = .serving)) ∧
+  Trace .kept false .waiting [] ∧
+  Trace .resumed false .refused [] ∧
   Trace .resumed false (.checking .commit) [] ∧
+  (∀ ok, Trace (.released ok) true (.checking .commit) []) ∧
   Trace .gone true .serving complete
 
 open Trusted.MirAst Trusted.MirSemantics
@@ -102,7 +141,8 @@ noncomputable def specs : SpecsV2 :=
         p.bodies = [body] ∧ body.identity = "rust-path-v1::activation::decide" ∧
         body.argumentCount = 2 ∧
         body.locals = .enum decision :: .enum step :: .bool :: tail ∧
-        step.discriminants = [0, 1, 2] ∧ decision.discriminants = [0, 1, 2, 3] ∧
+        step.discriminants = [0, 1, 2, 3, 4, 5, 6] ∧
+        decision.discriminants = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] ∧
         ∀ mem, validCallerMemory mem = true →
           ∀ c passed, correct p mem step decision c passed }
 

@@ -342,12 +342,14 @@ impl Channel<ClientConnection> {
                     measurements.measure(Phase::WaitForExit, || self.wait_for_exit())
                 }
                 Check::Authorization => measurements.measure(Phase::Reauthorize, &reauthorize),
+                _ => return Err(Error::Invalid),
             };
             check = match decide(check, result.is_ok()) {
                 Decision::Refuse => return Err(result.err().unwrap_or(Error::Invalid)),
                 Decision::WaitForExit => Check::SourceExit,
                 Decision::Reauthorize => Check::Authorization,
                 Decision::Install => return result,
+                _ => return Err(Error::Invalid),
             };
         }
     }

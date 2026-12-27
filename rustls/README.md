@@ -8,7 +8,7 @@ Use [the worker guide](https://github.com/eden-dev-inc/live-handoff/blob/main/do
 
 [The build script](build.rs) selects the standard library, AWS-LC and native handoff only when `tls` is enabled. It sets private configuration flags for the imported source. It does not download, generate or patch Rust code. Application logging selects the host event sink independently of the library's disabled protocol logs. The root manifest lists the provider and certificate dependencies as optional. Default TCP consumers do not compile those dependencies.
 
-The client and server support a supervised handoff on an enrolled TLS 1.3 connection. Use `Profile::preflight` while the owner still serves traffic and call `prepare_with` at an application boundary. The [shared decision](src/handoff/activation.rs) orders the replacement's checks. The [Lean guide](../verification/tls/README.md) describes exactly what is proven and which observations the host supplies.
+The client and server support a supervised handoff on an enrolled TLS 1.3 connection. Use `Profile::preflight` while the owner still serves traffic and call `prepare_with` at an application boundary. The [shared decision](src/handoff/activation.rs) governs source ownership and orders the replacement's checks. The [Lean guide](../verification/tls/README.md) describes exactly what is proven and which observations the host supplies.
 
 ## Review an update
 
@@ -26,7 +26,7 @@ The package verifier checks a deterministic digest of the Rust files, sorted by 
 
 ```sh
 (cd rustls && { find src -name '*.rs' -print | LC_ALL=C sort | xargs sha256sum; sha256sum build.rs; } | sha256sum)
-# 30d6507454f69aa10fb4498cd076bff72d697c39f85511f3c12328d074a70aae
+# 56d80952e1a49d42cfc3b910f04d4650d048986b3777656119adf97a4b61588c
 ```
 
 ## Licenses and reports

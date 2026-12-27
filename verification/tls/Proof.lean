@@ -8,15 +8,9 @@ namespace Proof
 
 open Spec
 
--- Each worker has its own state. Relate the independent commit-attempt bit,
--- the source state, and the observations made by the receiving worker.
-private def attempted : Source → Bool
-  | .parked | .resumed => false
-  | .released _ | .gone => true
-
-private def progress (s : Source) (r : Receiver) (h : List Check) : Prop :=
+private def progress (s : Source) (r : Receiver) (h : List Gate) : Prop :=
   match r with
-  | .checking .commit => h = []
+  | .waiting | .checking .commit => h = []
   | .checking .sourceExit => released s ∧ h = [.commit]
   | .checking .authorization => s = .gone ∧ h = [.sourceExit, .commit]
   | .installing | .serving => s = .gone ∧ h = complete
@@ -26,6 +20,7 @@ private theorem preserve {s t : Source} {r h} (before : progress s r h)
     (sent : released s → released t) (gone : s = .gone → t = .gone) :
     progress t r h := by
   cases r with
+  | waiting => exact before
   | checking c =>
     cases c with
     | commit => exact before
@@ -34,45 +29,66 @@ private theorem preserve {s t : Source} {r h} (before : progress s r h)
   | refused => trivial
   | installing | serving => exact ⟨gone before.1, before.2⟩
 
+private theorem held : false = true ↔ False := ⟨(by intro e; cases e), False.elim⟩
+private theorem sent : true = true ↔ True := ⟨fun _ => True.intro, fun _ => rfl⟩
+
 private theorem invariant {s b r h} (run : Trace s b r h) :
-    attempted s = b ∧ progress s r h := by
+    s ≠ .invalid ∧ (b = true ↔ released s) ∧ progress s r h := by
   induction run with
-  | staged => exact ⟨rfl, rfl⟩
-  | rollback _ ih => exact ⟨rfl, preserve ih.2 (fun no => no) (by intro e; cases e)⟩
-  | attempt _ _ ih => exact ⟨rfl, preserve ih.2 (fun _ => True.intro) (by intro e; cases e)⟩
-  | exit _ ih => exact ⟨rfl, preserve ih.2 (fun _ => True.intro) (fun _ => rfl)⟩
-  | fail _ ih => exact ⟨ih.1, True.intro⟩
+  | start | cancel => exact ⟨(by intro e; cases e), held, rfl⟩
+  | setup ok _ _ =>
+    cases ok <;> exact ⟨(by intro e; cases e), held, rfl⟩
+  | prepare ok _ _ _ =>
+    cases ok with
+    | false => exact ⟨(by intro e; cases e), held, True.intro⟩
+    | true => exact ⟨(by intro e; cases e), held, rfl⟩
+  | resolve commit _ ih =>
+    cases commit with
+    | false => exact ⟨(by intro e; cases e), held, preserve ih.2.2 (fun no => no) (by intro e; cases e)⟩
+    | true => exact ⟨(by intro e; cases e), sent, preserve ih.2.2 (fun _ => True.intro) (by intro e; cases e)⟩
+  | signal ok _ ih =>
+    cases ok <;> exact ⟨(by intro e; cases e), sent, preserve ih.2.2 (fun _ => True.intro) (by intro e; cases e)⟩
+  | exit _ ih => exact ⟨(by intro e; cases e), sent, preserve ih.2.2 (fun _ => True.intro) (fun _ => rfl)⟩
+  | @fail s b c h _ ih =>
+    cases c <;> exact ⟨ih.1, ih.2.1, True.intro⟩
   | @pass s b c h _ observed ih =>
-    refine ⟨ih.1, ?_⟩
+    refine ⟨ih.1, ih.2.1, ?_⟩
     cases c with
-    | commit => exact ⟨observed, congrArg (List.cons Check.commit) ih.2⟩
-    | sourceExit => exact ⟨observed, congrArg (List.cons Check.sourceExit) ih.2.2⟩
-    | authorization => exact ⟨ih.2.1, congrArg (List.cons Check.authorization) ih.2.2⟩
+    | commit => exact ⟨observed, congrArg (List.cons Gate.commit) ih.2.2⟩
+    | sourceExit => exact ⟨observed, congrArg (List.cons Gate.sourceExit) ih.2.2.2⟩
+    | authorization => exact ⟨ih.2.2.1, congrArg (List.cons Gate.authorization) ih.2.2.2⟩
   | installed _ ih => exact ih
-  | failedInstall _ ih => exact ⟨ih.1, True.intro⟩
+  | failedInstall _ ih => exact ⟨ih.1, ih.2.1, True.intro⟩
 
 private theorem ownership : Spec.ownership := by
-  refine ⟨?_, .rollback .staged, ?_⟩
+  have ready : Trace .ready false .waiting [] := .setup true .start
+  have staged : Trace .parked false (.checking .commit) [] := .prepare true ready (.inr rfl)
+  have uncertain : Trace (.released false) true (.checking .commit) [] :=
+    .signal false (.resolve true staged)
+  refine ⟨?_, .cancel ready, .prepare false .start (.inl rfl), .resolve false staged, ?_, ?_⟩
   · intro s b r h run
-    have ⟨sent, valid⟩ := invariant run
-    refine ⟨?_, ?_, ?_⟩
+    have ⟨valid, release, progress⟩ := invariant run
+    refine ⟨valid, release, ?_, ?_, ?_⟩
     · intro yes resumed
       subst s
-      have impossible : false = true := sent.trans yes
-      cases impossible
+      exact release.mp yes
     · intro live
       subst r
-      have gone : s = .gone := valid.1
-      exact ⟨gone, sent.symm.trans (congrArg attempted gone), valid.2⟩
+      have gone : s = .gone := progress.1
+      subst s
+      exact ⟨rfl, release.mpr True.intro, progress.2⟩
     · intro both
       have ⟨resumed, live⟩ := both
       subst s
       subst r
-      have impossible : Source.resumed = Source.gone := valid.1
+      have impossible : Source.resumed = Source.gone := progress.1
       cases impossible
+  · intro ok
+    cases ok with
+    | false => exact uncertain
+    | true => exact .signal true (.resolve true staged)
   · -- A commit whose local result was uncertain can still reach the peer.
-    have sent := Trace.attempt false Trace.staged
-    have committed := Trace.pass sent True.intro
+    have committed := Trace.pass uncertain True.intro
     have exited := Trace.pass (c := .sourceExit) (Trace.exit committed) rfl
     have allowed := Trace.pass (c := .authorization) exited True.intro
     exact Trace.installed allowed
@@ -141,19 +157,37 @@ private theorem checkArg (v : Val) (h : checkValV2 v (.enum checkTy) = true) :
   cases v with
   | enumVal ty n =>
     have hv : checkVal (.enumVal ty n) (.enum checkTy) = true := h
-    have ⟨⟨i, bound⟩, eq⟩ : ∃ idx : Fin 3, Val.enumVal ty n = .enumVal checkTy idx.val :=
+    have ⟨⟨i, bound⟩, eq⟩ : ∃ idx : Fin 7, Val.enumVal ty n = .enumVal checkTy idx.val :=
       (checkVal_enum_iff.mp hv).2
     cases i with
     | zero => exact ⟨.commit, eq⟩
     | succ i =>
+      have bound := Nat.lt_of_succ_lt_succ bound
       cases i with
       | zero => exact ⟨.sourceExit, eq⟩
       | succ i =>
+        have bound := Nat.lt_of_succ_lt_succ bound
         cases i with
         | zero => exact ⟨.authorization, eq⟩
         | succ i =>
-          exact False.elim (Nat.not_lt_zero i (Nat.lt_of_succ_lt_succ
-            (Nat.lt_of_succ_lt_succ (Nat.lt_of_succ_lt_succ bound))))
+          have bound := Nat.lt_of_succ_lt_succ bound
+          cases i with
+          | zero => exact ⟨.preflight, eq⟩
+          | succ i =>
+            have bound := Nat.lt_of_succ_lt_succ bound
+            cases i with
+            | zero => exact ⟨.stage, eq⟩
+            | succ i =>
+              have bound := Nat.lt_of_succ_lt_succ bound
+              cases i with
+              | zero => exact ⟨.resolve, eq⟩
+              | succ i =>
+                have bound := Nat.lt_of_succ_lt_succ bound
+                cases i with
+                | zero => exact ⟨.signal, eq⟩
+                | succ i =>
+                  have bound := Nat.lt_of_succ_lt_succ bound
+                  exact False.elim (Nat.not_lt_zero i bound)
   | boxPtr _ len => cases len <;> cases h
   | optionVal value => cases value <;> cases h
   | _ => cases h

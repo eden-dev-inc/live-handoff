@@ -15,7 +15,7 @@ One dependency supplies the host API, the TLS implementation and the worker prot
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.0", features = ["tls"] }
+live-handoff = { version = "=0.6.1", features = ["tls"] }
 ```
 
 Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The [fork](../rustls/README.md) compiles as a module in this crate. When migrating from a two-package build, remove the separate dependency and any Cargo patch. Import the configuration through this module in both workers, then rebuild and qualify the pair before deploying. Types from a separately compiled rustls have a different identity. See [local installation](provenance.md#install-from-source) to try a checkout or a verified archive.
@@ -132,7 +132,7 @@ These bounds apply to rustls queues. They never transfer an application heap, ru
 
 ## Commit and recovery
 
-The [TLS ownership proof](../verification/tls/README.md) checks the shared Rust decision that orders commit, exit and final authorization. Both roles still have to install their pending state successfully before returning an active endpoint. If a check fails after commit, the application must open a new connection and resolve any outstanding work separately.
+The [TLS ownership proof](../verification/tls/README.md) checks the shared Rust actions for setup, refusal, rollback, release and signal delivery outcomes, as well as the replacement's checks for commit, exit and final authorization. The source releases its endpoint before attempting to send. Even a send error cannot restore that endpoint. Both roles still have to install their pending state successfully before returning an active endpoint. If a check fails after commit, the application must open a new connection and resolve any outstanding work separately.
 
 | Observation | Action |
 | --- | --- |

@@ -12,7 +12,7 @@ Enable structured events on the dependency in your application's `Cargo.toml`. A
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.0", features = ["logging"] }
+live-handoff = { version = "=0.6.1", features = ["logging"] }
 ```
 
 The host chooses its writer at startup. If it has already configured Eden Logger, keep that configuration. Register a single metric group per runtime. Use the **returned** handle for the rollout, TCP upgrade and reception APIs. An existing controller keeps its original settings.

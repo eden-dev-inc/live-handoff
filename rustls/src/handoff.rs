@@ -22,6 +22,7 @@ use crate::tls::rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA25
 use crate::tls::rustls::{CommonState, ProtocolVersion, ServerConnection, SupportedCipherSuite};
 
 mod activation;
+use activation::{Check, Decision, decide};
 pub(crate) mod buffers;
 mod channel;
 pub use buffers::BufferSizes;
@@ -220,7 +221,9 @@ pub(crate) fn supported(suite: SupportedCipherSuite) -> bool {
 pub(crate) fn established(conn: &CommonState) -> bool {
     conn.protocol_version() == Some(ProtocolVersion::TLSv1_3)
         && conn.handshake_kind() == Some(HandshakeKind::Full)
-        && conn.negotiated_cipher_suite().is_some_and(supported)
+        && conn
+            .negotiated_cipher_suite()
+            .is_some_and(supported)
         && !conn.is_handshaking()
 }
 
@@ -254,6 +257,24 @@ pub struct Preflight<G> {
     pub(crate) channel: Channel<ServerConnection>,
 }
 
+impl<G> Preflight<G> {
+    /// Setup can return a single-use channel but never takes the application owner.
+    pub(crate) fn begin(
+        measurements: &Measurements,
+        grant: G,
+        setup: impl FnOnce(&G) -> Result<Channel<ServerConnection>, Error>,
+    ) -> Result<Self, Error> {
+        measurements.setup(Setup::Preflight, || {
+            let result = setup(&grant);
+            match (decide(Check::Preflight, result.is_ok()), result) {
+                (Decision::Ready, Ok(channel)) => Ok(Self { grant, channel }),
+                (Decision::KeepServing, Err(reason)) => Err(reason),
+                _ => Err(Error::Invalid),
+            }
+        })
+    }
+}
+
 /// A parked owner with a staged, inactive successor.
 #[must_use = "commit or roll back the prepared connection"]
 pub struct Prepared<T> {
@@ -262,44 +283,152 @@ pub struct Prepared<T> {
     measurements: Measurements,
 }
 
+// No release outcome can carry the old endpoint, even on an I/O error.
+enum Resolution<T> {
+    Resumed(T),
+    Released(Result<(), Error>),
+}
+
 impl<T> Prepared<T> {
     pub(crate) fn new(
         owner: T,
         result: Result<Channel<ServerConnection>, Error>,
         measurements: Measurements,
     ) -> Result<Self, Refused<T>> {
-        match result {
-            Ok(channel) => Ok(Self {
+        match (decide(Check::Stage, result.is_ok()), result) {
+            (Decision::Park, Ok(channel)) => Ok(Self {
                 owner,
                 channel,
                 measurements,
             }),
-            Err(reason) => Err(Refused {
-                reason,
+            (decision, result) => Err(Refused {
+                reason: match (decision, result) {
+                    (Decision::Resume, Err(reason)) => reason,
+                    _ => Error::Invalid,
+                },
                 original: Box::new(owner),
             }),
         }
     }
 
+    fn resolve(mut self, commit: bool) -> Resolution<T> {
+        match decide(Check::Resolve, commit) {
+            Decision::Resume => {
+                self.measurements.time(
+                    || drop(self.channel),
+                    |sink, _, elapsed| {
+                        sink.observe(self.measurements.endpoint, Phase::Rollback, true, elapsed)
+                    },
+                );
+                Resolution::Resumed(self.owner)
+            }
+            Decision::Relinquish => Resolution::Released(self.measurements.measure(
+                Phase::Commit,
+                || {
+                    drop(self.owner);
+                    let result = self.channel.commit();
+                    match (decide(Check::Signal, result.is_ok()), result) {
+                        (Decision::Complete, Ok(())) => Ok(()),
+                        (Decision::Unconfirmed, Err(reason)) => Err(reason),
+                        _ => Err(Error::Invalid),
+                    }
+                },
+            )),
+            _ => Resolution::Released(Err(Error::Invalid)),
+        }
+    }
+
     /// Close the control connection and return the original owner to service.
     pub fn rollback(self) -> T {
-        self.measurements.time(
-            || drop(self.channel),
-            |sink, _, elapsed| {
-                sink.observe(self.measurements.endpoint, Phase::Rollback, true, elapsed)
-            },
-        );
-        self.owner
+        match self.resolve(false) {
+            Resolution::Resumed(owner) => owner,
+            Resolution::Released(_) => unreachable!("rollback always resumes a prepared owner"),
+        }
     }
 
     /// Irrevocably give up the original connection, then signal commit.
     ///
     /// Exit the source process immediately after success. On error the commit
     /// may have reached the successor. Fail closed and never restart the source.
-    pub fn commit(mut self) -> Result<(), Error> {
-        self.measurements.measure(Phase::Commit, || {
-            drop(self.owner);
-            self.channel.commit()
-        })
+    pub fn commit(self) -> Result<(), Error> {
+        match self.resolve(true) {
+            Resolution::Released(result) => result,
+            Resolution::Resumed(_) => Err(Error::Invalid),
+        }
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::{
+        Check, Decision, Endpoint, Error, Measurements, Preflight as SetupHandle, Prepared, decide,
+    };
+    use alloc::boxed::Box;
+
+    // Tie the names used by both drivers to the ordinals in the Lean capture.
+    #[test]
+    fn worker_actions_match_the_captured_variant_order() {
+        use Check::*;
+        use Decision::*;
+        let checks = [
+            Commit,
+            SourceExit,
+            Authorization,
+            Preflight,
+            Stage,
+            Resolve,
+            Signal,
+        ];
+        let actions = [
+            Refuse,
+            WaitForExit,
+            Reauthorize,
+            Install,
+            KeepServing,
+            Ready,
+            Park,
+            Resume,
+            Relinquish,
+            Unconfirmed,
+            Complete,
+        ];
+        assert_eq!(checks.map(|check| check as usize), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(
+            actions.map(|action| action as usize),
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        );
+        let cases = [
+            (Commit, Refuse, WaitForExit),
+            (SourceExit, Refuse, Reauthorize),
+            (Authorization, Refuse, Install),
+            (Preflight, KeepServing, Ready),
+            (Stage, Resume, Park),
+            (Resolve, Resume, Relinquish),
+            (Signal, Unconfirmed, Complete),
+        ];
+        for (check, failed, passed) in cases {
+            assert_eq!(decide(check, false) as usize, failed as usize);
+            assert_eq!(decide(check, true) as usize, passed as usize);
+        }
+    }
+
+    #[test]
+    fn refusal_preserves_reason_and_returns_the_same_owner() {
+        for endpoint in [Endpoint::Client, Endpoint::Server] {
+            let observations = Measurements {
+                endpoint,
+                observer: None,
+            };
+            let owner = Box::new(123);
+            let original = core::ptr::from_ref(&*owner);
+            let setup = SetupHandle::begin(&observations, (), |_| Err(Error::Unauthorized));
+            assert!(matches!(setup, Err(Error::Unauthorized)));
+            let Err(refusal) = Prepared::new(owner, Err(Error::Busy), observations) else {
+                panic!("a failed offer cannot produce a prepared handle");
+            };
+            assert_eq!(refusal.reason, Error::Busy);
+            let resumed = refusal.resume();
+            assert_eq!(core::ptr::from_ref(&*resumed), original);
+        }
     }
 }
