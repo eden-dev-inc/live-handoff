@@ -10,58 +10,60 @@ use subtle::ConstantTimeEq;
 use super::common::ActiveCertifiedKey;
 use super::hs::{self, ServerContext};
 use super::server_conn::{ProducesTickets, ServerConfig, ServerConnectionData};
-use crate::check::inappropriate_message;
-use crate::common_state::{CommonState, HandshakeFlightTls12, HandshakeKind, Side, State};
-use crate::conn::ConnectionRandoms;
-use crate::conn::kernel::{Direction, KernelContext, KernelState};
-use crate::crypto::ActiveKeyExchange;
-use crate::enums::{AlertDescription, ContentType, HandshakeType, ProtocolVersion};
-use crate::error::{Error, PeerIncompatible, PeerMisbehaved};
-use crate::hash_hs::HandshakeHash;
-use crate::log::{debug, trace};
-use crate::msgs::base::Payload;
-use crate::msgs::ccs::ChangeCipherSpecPayload;
-use crate::msgs::codec::Codec;
-use crate::msgs::handshake::{
+use crate::tls::rustls::check::inappropriate_message;
+use crate::tls::rustls::common_state::{
+    CommonState, HandshakeFlightTls12, HandshakeKind, Side, State,
+};
+use crate::tls::rustls::conn::ConnectionRandoms;
+use crate::tls::rustls::conn::kernel::{Direction, KernelContext, KernelState};
+use crate::tls::rustls::crypto::ActiveKeyExchange;
+use crate::tls::rustls::enums::{AlertDescription, ContentType, HandshakeType, ProtocolVersion};
+use crate::tls::rustls::error::{Error, PeerIncompatible, PeerMisbehaved};
+use crate::tls::rustls::hash_hs::HandshakeHash;
+use crate::tls::rustls::log::{debug, trace};
+use crate::tls::rustls::msgs::base::Payload;
+use crate::tls::rustls::msgs::ccs::ChangeCipherSpecPayload;
+use crate::tls::rustls::msgs::codec::Codec;
+use crate::tls::rustls::msgs::handshake::{
     CertificateChain, ClientKeyExchangeParams, HandshakeMessagePayload, HandshakePayload,
     NewSessionTicketPayload, NewSessionTicketPayloadTls13, SessionId,
 };
-use crate::msgs::message::{Message, MessagePayload};
-use crate::msgs::persist;
-use crate::suites::PartiallyExtractedSecrets;
-use crate::sync::Arc;
-use crate::tls12::{self, ConnectionSecrets, Tls12CipherSuite};
-use crate::{ConnectionTrafficSecrets, verify};
+use crate::tls::rustls::msgs::message::{Message, MessagePayload};
+use crate::tls::rustls::msgs::persist;
+use crate::tls::rustls::suites::PartiallyExtractedSecrets;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::tls12::{self, ConnectionSecrets, Tls12CipherSuite};
+use crate::tls::rustls::{ConnectionTrafficSecrets, verify};
 
 mod client_hello {
     use pki_types::CertificateDer;
 
     use super::*;
-    use crate::common_state::KxState;
-    use crate::crypto::SupportedKxGroup;
-    use crate::enums::SignatureScheme;
-    use crate::msgs::enums::{ClientCertificateType, Compression};
-    use crate::msgs::handshake::{
+    use crate::tls::rustls::common_state::KxState;
+    use crate::tls::rustls::crypto::SupportedKxGroup;
+    use crate::tls::rustls::enums::SignatureScheme;
+    use crate::tls::rustls::msgs::enums::{ClientCertificateType, Compression};
+    use crate::tls::rustls::msgs::handshake::{
         CertificateRequestPayload, CertificateStatus, ClientHelloPayload, ClientSessionTicket,
         Random, ServerExtensionsInput, ServerHelloPayload, ServerKeyExchange,
         ServerKeyExchangeParams, ServerKeyExchangePayload,
     };
-    use crate::sign;
-    use crate::verify::DigitallySignedStruct;
+    use crate::tls::rustls::sign;
+    use crate::tls::rustls::verify::DigitallySignedStruct;
 
-    pub(in crate::server) struct CompleteClientHelloHandling {
-        pub(in crate::server) config: Arc<ServerConfig>,
-        pub(in crate::server) transcript: HandshakeHash,
-        pub(in crate::server) session_id: SessionId,
-        pub(in crate::server) suite: &'static Tls12CipherSuite,
-        pub(in crate::server) using_ems: bool,
-        pub(in crate::server) randoms: ConnectionRandoms,
-        pub(in crate::server) send_ticket: bool,
-        pub(in crate::server) extra_exts: ServerExtensionsInput<'static>,
+    pub(in crate::tls::rustls::server) struct CompleteClientHelloHandling {
+        pub(in crate::tls::rustls::server) config: Arc<ServerConfig>,
+        pub(in crate::tls::rustls::server) transcript: HandshakeHash,
+        pub(in crate::tls::rustls::server) session_id: SessionId,
+        pub(in crate::tls::rustls::server) suite: &'static Tls12CipherSuite,
+        pub(in crate::tls::rustls::server) using_ems: bool,
+        pub(in crate::tls::rustls::server) randoms: ConnectionRandoms,
+        pub(in crate::tls::rustls::server) send_ticket: bool,
+        pub(in crate::tls::rustls::server) extra_exts: ServerExtensionsInput<'static>,
     }
 
     impl CompleteClientHelloHandling {
-        pub(in crate::server) fn handle_client_hello(
+        pub(in crate::tls::rustls::server) fn handle_client_hello(
             mut self,
             cx: &mut ServerContext<'_>,
             server_key: ActiveCertifiedKey<'_>,
@@ -74,10 +76,7 @@ mod client_hello {
             // -- TLS1.2 only from hereon in --
             self.transcript.add_message(chm);
 
-            if client_hello
-                .extended_master_secret_request
-                .is_some()
-            {
+            if client_hello.extended_master_secret_request.is_some() {
                 self.using_ems = true;
             } else if self.config.require_ems {
                 return Err(cx.common.send_fatal_alert(
@@ -90,9 +89,7 @@ mod client_hello {
             // it means that only the uncompressed point format is
             // supported"
             // - <https://datatracker.ietf.org/doc/html/rfc8422#section-5.1.2>
-            let supported_ec_point_formats = client_hello
-                .ec_point_formats
-                .unwrap_or_default();
+            let supported_ec_point_formats = client_hello.ec_point_formats.unwrap_or_default();
 
             trace!("ecpoints {supported_ec_point_formats:?}");
 
@@ -131,10 +128,7 @@ mod client_hello {
                 .and_then(|ticket| {
                     ticket_received = true;
                     debug!("Ticket received");
-                    let data = self
-                        .config
-                        .ticketer
-                        .decrypt(ticket.bytes());
+                    let data = self.config.ticketer.decrypt(ticket.bytes());
                     if data.is_none() {
                         debug!("Ticket didn't decrypt");
                     }
@@ -161,9 +155,7 @@ mod client_hello {
             }
 
             // Now we have chosen a ciphersuite, we can make kx decisions.
-            let sigschemes = self
-                .suite
-                .resolve_sig_schemes(&sigschemes_ext);
+            let sigschemes = self.suite.resolve_sig_schemes(&sigschemes_ext);
 
             if sigschemes.is_empty() {
                 return Err(cx.common.send_fatal_alert(
@@ -284,8 +276,7 @@ mod client_hello {
                 &secrets.randoms.client,
                 &secrets.master_secret,
             );
-            cx.common
-                .start_encryption_tls12(&secrets, Side::Server);
+            cx.common.start_encryption_tls12(&secrets, Side::Server);
             cx.common.peer_certificates = resumedata.client_cert_chain;
             cx.common.handshake_kind = Some(HandshakeKind::Resumed);
 
@@ -302,9 +293,7 @@ mod client_hello {
                 )?;
             }
             emit_ccs(cx.common);
-            cx.common
-                .record_layer
-                .start_encrypting();
+            cx.common.record_layer.start_encrypting();
             emit_finished(&secrets, &mut self.transcript, cx.common);
 
             Ok(Box::new(ExpectCcs {
@@ -410,10 +399,7 @@ mod client_hello {
         let mut verify_schemes = client_auth.supported_verify_schemes();
         verify_schemes.retain(|scheme| scheme.algorithm().is_some());
 
-        let names = config
-            .verifier
-            .root_hint_subjects()
-            .to_vec();
+        let names = config.verifier.root_hint_subjects().to_vec();
 
         let cr = CertificateRequestPayload {
             certtypes: vec![
@@ -465,10 +451,7 @@ impl State<ServerConnectionData> for ExpectCertificate {
         )?;
 
         // If we can't determine if the auth is mandatory, abort
-        let mandatory = self
-            .config
-            .verifier
-            .client_auth_mandatory();
+        let mandatory = self.config.verifier.client_auth_mandatory();
 
         trace!("certs {cert_chain:?}");
 
@@ -490,10 +473,7 @@ impl State<ServerConnectionData> for ExpectCertificate {
                 self.config
                     .verifier
                     .verify_client_cert(end_entity, intermediates, now)
-                    .map_err(|err| {
-                        cx.common
-                            .send_cert_verify_error_alert(err)
-                    })?;
+                    .map_err(|err| cx.common.send_cert_verify_error_alert(err))?;
 
                 Some(cert_chain)
             }
@@ -545,9 +525,7 @@ impl State<ServerConnectionData> for ExpectClientKx<'_> {
             HandshakePayload::ClientKeyExchange
         )?;
         self.transcript.add_message(&m);
-        let ems_seed = self
-            .using_ems
-            .then(|| self.transcript.current_hash());
+        let ems_seed = self.using_ems.then(|| self.transcript.current_hash());
 
         // Complete key agreement, and set up encryption with the
         // resulting premaster secret.
@@ -574,8 +552,7 @@ impl State<ServerConnectionData> for ExpectClientKx<'_> {
             &secrets.randoms.client,
             &secrets.master_secret,
         );
-        cx.common
-            .start_encryption_tls12(&secrets, Side::Server);
+        cx.common.start_encryption_tls12(&secrets, Side::Server);
 
         match self.client_cert {
             Some(client_cert) => Ok(Box::new(ExpectCertificateVerify {
@@ -608,9 +585,7 @@ impl State<ServerConnectionData> for ExpectClientKx<'_> {
             suite: self.suite,
             using_ems: self.using_ems,
             server_kx: self.server_kx,
-            client_cert: self
-                .client_cert
-                .map(|cert| cert.into_owned()),
+            client_cert: self.client_cert.map(|cert| cert.into_owned()),
             send_ticket: self.send_ticket,
         })
     }
@@ -665,9 +640,7 @@ impl State<ServerConnectionData> for ExpectCertificateVerify<'_> {
         };
 
         if let Err(e) = rc {
-            return Err(cx
-                .common
-                .send_cert_verify_error_alert(e));
+            return Err(cx.common.send_cert_verify_error_alert(e));
         }
 
         trace!("client CertificateVerify OK");
@@ -732,9 +705,7 @@ impl State<ServerConnectionData> for ExpectCcs {
         // message.
         cx.common.check_aligned_handshake()?;
 
-        cx.common
-            .record_layer
-            .start_decrypting();
+        cx.common.record_layer.start_decrypting();
         Ok(Box::new(ExpectFinished {
             config: self.config,
             secrets: self.secrets,
@@ -791,9 +762,7 @@ fn emit_ticket(
 
     // If we can't produce a ticket for some reason, we can't
     // report an error. Send an empty one.
-    let ticket = ticketer
-        .encrypt(&plain)
-        .unwrap_or_default();
+    let ticket = ticketer.encrypt(&plain).unwrap_or_default();
     let ticket_lifetime = ticketer.lifetime();
 
     let m = Message {
@@ -887,7 +856,7 @@ impl State<ServerConnectionData> for ExpectFinished {
                 .config
                 .session_storage
                 .put(self.session_id.as_ref().to_vec(), value.get_encoding());
-            #[cfg_attr(not(feature = "logging"), allow(clippy::if_same_then_else))]
+            #[cfg_attr(not(rustls_feature = "logging"), allow(clippy::if_same_then_else))]
             if worked {
                 debug!("Session saved");
             } else {
@@ -910,14 +879,11 @@ impl State<ServerConnectionData> for ExpectFinished {
                 )?;
             }
             emit_ccs(cx.common);
-            cx.common
-                .record_layer
-                .start_encrypting();
+            cx.common.record_layer.start_encrypting();
             emit_finished(&self.secrets, &mut self.transcript, cx.common);
         }
 
-        cx.common
-            .start_traffic(&mut cx.sendable_plaintext);
+        cx.common.start_traffic(&mut cx.sendable_plaintext);
         Ok(Box::new(ExpectTraffic {
             secrets: self.secrets,
             _fin_verified,
@@ -947,9 +913,7 @@ impl State<ServerConnectionData> for ExpectTraffic {
         Self: 'm,
     {
         match m.payload {
-            MessagePayload::ApplicationData(payload) => cx
-                .common
-                .take_received_plaintext(payload),
+            MessagePayload::ApplicationData(payload) => cx.common.take_received_plaintext(payload),
             payload => {
                 return Err(inappropriate_message(
                     &payload,
@@ -966,14 +930,12 @@ impl State<ServerConnectionData> for ExpectTraffic {
         label: &[u8],
         context: Option<&[u8]>,
     ) -> Result<(), Error> {
-        self.secrets
-            .export_keying_material(output, label, context);
+        self.secrets.export_keying_material(output, label, context);
         Ok(())
     }
 
     fn extract_secrets(&self) -> Result<PartiallyExtractedSecrets, Error> {
-        self.secrets
-            .extract_secrets(Side::Server)
+        self.secrets.extract_secrets(Side::Server)
     }
 
     fn into_external_state(self: Box<Self>) -> Result<Box<dyn KernelState + 'static>, Error> {

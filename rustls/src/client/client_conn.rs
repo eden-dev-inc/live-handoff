@@ -7,29 +7,29 @@ use pki_types::{ServerName, UnixTime};
 
 use super::handy::NoClientSessionStorage;
 use super::hs::{self, ClientHelloInput};
-#[cfg(feature = "std")]
-use crate::WantsVerifier;
-use crate::builder::ConfigBuilder;
-use crate::client::{EchMode, EchStatus};
-use crate::common_state::{CommonState, Protocol, Side};
-use crate::conn::{ConnectionCore, UnbufferedConnectionCommon};
-use crate::crypto::{CryptoProvider, SupportedKxGroup};
-use crate::enums::{CipherSuite, ProtocolVersion, SignatureScheme};
-use crate::error::Error;
-use crate::kernel::KernelConnection;
-use crate::log::trace;
-use crate::msgs::enums::NamedGroup;
-use crate::msgs::handshake::ClientExtensionsInput;
-use crate::msgs::persist;
-use crate::suites::{ExtractedSecrets, SupportedCipherSuite};
-use crate::sync::Arc;
-#[cfg(feature = "std")]
-use crate::time_provider::DefaultTimeProvider;
-use crate::time_provider::TimeProvider;
-use crate::unbuffered::{EncryptError, TransmitTlsData};
+#[cfg(rustls_feature = "std")]
+use crate::tls::rustls::WantsVerifier;
+use crate::tls::rustls::builder::ConfigBuilder;
+use crate::tls::rustls::client::{EchMode, EchStatus};
+use crate::tls::rustls::common_state::{CommonState, Protocol, Side};
+use crate::tls::rustls::conn::{ConnectionCore, UnbufferedConnectionCommon};
+use crate::tls::rustls::crypto::{CryptoProvider, SupportedKxGroup};
+use crate::tls::rustls::enums::{CipherSuite, ProtocolVersion, SignatureScheme};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::kernel::KernelConnection;
+use crate::tls::rustls::log::trace;
+use crate::tls::rustls::msgs::enums::NamedGroup;
+use crate::tls::rustls::msgs::handshake::ClientExtensionsInput;
+use crate::tls::rustls::msgs::persist;
+use crate::tls::rustls::suites::{ExtractedSecrets, SupportedCipherSuite};
+use crate::tls::rustls::sync::Arc;
+#[cfg(rustls_feature = "std")]
+use crate::tls::rustls::time_provider::DefaultTimeProvider;
+use crate::tls::rustls::time_provider::TimeProvider;
+use crate::tls::rustls::unbuffered::{EncryptError, TransmitTlsData};
 #[cfg(doc)]
-use crate::{DistinguishedName, crypto};
-use crate::{KeyLog, WantsVersions, compress, quic, sign, verify, versions};
+use crate::tls::rustls::{DistinguishedName, crypto};
+use crate::tls::rustls::{KeyLog, WantsVersions, compress, quic, sign, verify, versions};
 
 /// A trait for the ability to store client session data, so that sessions
 /// can be resumed in future connections.
@@ -143,9 +143,9 @@ pub trait ResolvesClientCert: fmt::Debug + Send + Sync {
 /// function.
 ///
 /// Note that using [`ConfigBuilder<ClientConfig, WantsVersions>::with_ech()`] will produce a common
-/// configuration specific to the provided [`crate::client::EchConfig`] that may not be appropriate
+/// configuration specific to the provided [`crate::tls::rustls::client::EchConfig`] that may not be appropriate
 /// for all connections made by the program. In this case the configuration should only be shared
-/// by connections intended for domains that offer the provided [`crate::client::EchConfig`] in
+/// by connections intended for domains that offer the provided [`crate::tls::rustls::client::EchConfig`] in
 /// their DNS zone.
 ///
 /// # Defaults
@@ -159,7 +159,7 @@ pub trait ResolvesClientCert: fmt::Debug + Send + Sync {
 /// * [`ClientConfig::cert_compressors`]: depends on the crate features, see [`compress::default_cert_compressors()`].
 /// * [`ClientConfig::cert_compression_cache`]: caches the most recently used 4 compressions
 ///
-/// [`RootCertStore`]: crate::RootCertStore
+/// [`RootCertStore`]: crate::tls::rustls::RootCertStore
 #[derive(Clone, Debug)]
 pub struct ClientConfig {
     /// Which ALPN protocols we include in our client hello.
@@ -200,7 +200,7 @@ pub struct ClientConfig {
     /// for stream-y workloads.
     ///
     /// [TLS maximum]: https://datatracker.ietf.org/doc/html/rfc8446#section-5.1
-    /// [ClientConnection::new]: crate::client::ClientConnection::new
+    /// [ClientConnection::new]: crate::tls::rustls::client::ClientConnection::new
     pub max_fragment_size: Option<usize>,
 
     /// How to decide what client auth certificate/keys to use.
@@ -239,7 +239,7 @@ pub struct ClientConfig {
     ///
     /// [RFC 7627]: https://datatracker.ietf.org/doc/html/rfc7627
     /// [FIPS 140-3 IG.pdf]: https://csrc.nist.gov/csrc/media/Projects/cryptographic-module-validation-program/documents/fips%20140-3/FIPS%20140-3%20IG.pdf
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub require_ems: bool,
 
     /// Provides the current system time
@@ -311,7 +311,7 @@ impl ClientConfig {
     /// and safe protocol version defaults.
     ///
     /// For more information, see the [`ConfigBuilder`] documentation.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub fn builder() -> ConfigBuilder<Self, WantsVerifier> {
         Self::builder_with_protocol_versions(versions::DEFAULT_VERSIONS)
     }
@@ -328,7 +328,7 @@ impl ClientConfig {
     ///   the crate features and process default.
     ///
     /// For more information, see the [`ConfigBuilder`] documentation.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub fn builder_with_protocol_versions(
         versions: &[&'static versions::SupportedProtocolVersion],
     ) -> ConfigBuilder<Self, WantsVerifier> {
@@ -339,7 +339,7 @@ impl ClientConfig {
             CryptoProvider::get_default_or_install_from_crate_features().clone(),
         )
         .with_protocol_versions(versions)
-        .unwrap()
+        .expect("provider must support the requested protocol versions")
     }
 
     /// Create a builder for a client configuration with a specific [`CryptoProvider`].
@@ -350,7 +350,7 @@ impl ClientConfig {
     /// version is not supported by the provider's ciphersuites.
     ///
     /// For more information, see the [`ConfigBuilder`] documentation.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub fn builder_with_provider(
         provider: Arc<CryptoProvider>,
     ) -> ConfigBuilder<Self, WantsVersions> {
@@ -396,7 +396,7 @@ impl ClientConfig {
     pub fn fips(&self) -> bool {
         let mut is_fips = self.provider.fips();
 
-        #[cfg(feature = "tls12")]
+        #[cfg(rustls_feature = "tls12")]
         {
             is_fips = is_fips && self.require_ems
         }
@@ -426,10 +426,7 @@ impl ClientConfig {
     /// (<https://www.rfc-editor.org/info/rfc9001#name-initial-secrets>), which is returned
     /// on success. These are the same checks made when creating a QUIC client connection.
     pub fn check_quic(&self) -> Result<quic::Suite, Error> {
-        if !self
-            .versions
-            .contains(ProtocolVersion::TLSv1_3)
-        {
+        if !self.versions.contains(ProtocolVersion::TLSv1_3) {
             return Err(Error::General(
                 "TLS 1.3 support is required for QUIC".into(),
             ));
@@ -502,7 +499,7 @@ impl Resumption {
     ///
     /// This is the default `Resumption` choice, and enables resuming a TLS 1.2 session with
     /// a session id or RFC 5077 ticket.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub fn in_memory_sessions(num: usize) -> Self {
         Self {
             store: Arc::new(super::handy::ClientSessionMemoryCache::new(num)),
@@ -542,10 +539,10 @@ impl Default for Resumption {
     /// Create an in-memory session store resumption with up to 256 server names, allowing
     /// a TLS 1.2 session to resume with a session id or RFC 5077 ticket.
     fn default() -> Self {
-        #[cfg(feature = "std")]
+        #[cfg(rustls_feature = "std")]
         let ret = Self::in_memory_sessions(256);
 
-        #[cfg(not(feature = "std"))]
+        #[cfg(not(rustls_feature = "std"))]
         let ret = Self::disabled();
 
         ret
@@ -572,7 +569,7 @@ pub enum Tls12Resumption {
 pub(super) mod danger {
     use super::ClientConfig;
     use super::verify::ServerCertVerifier;
-    use crate::sync::Arc;
+    use crate::tls::rustls::sync::Arc;
 
     /// Accessor for dangerous configuration options.
     #[derive(Debug)]
@@ -616,7 +613,7 @@ impl EarlyData {
         matches!(self.state, EarlyDataState::Ready | EarlyDataState::Accepted)
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     fn is_accepted(&self) -> bool {
         matches!(
             self.state,
@@ -667,7 +664,7 @@ impl EarlyData {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 mod connection {
     use alloc::vec::Vec;
     use core::fmt;
@@ -677,13 +674,13 @@ mod connection {
     use pki_types::ServerName;
 
     use super::{ClientConnectionData, ClientExtensionsInput};
-    use crate::ClientConfig;
-    use crate::client::EchStatus;
-    use crate::common_state::Protocol;
-    use crate::conn::{ConnectionCommon, ConnectionCore};
-    use crate::error::Error;
-    use crate::suites::ExtractedSecrets;
-    use crate::sync::Arc;
+    use crate::tls::rustls::ClientConfig;
+    use crate::tls::rustls::client::EchStatus;
+    use crate::tls::rustls::common_state::Protocol;
+    use crate::tls::rustls::conn::{ConnectionCommon, ConnectionCore};
+    use crate::tls::rustls::error::Error;
+    use crate::tls::rustls::suites::ExtractedSecrets;
+    use crate::tls::rustls::sync::Arc;
 
     /// Stub that implements io::Write and dispatches to `write_early_data`.
     pub struct WriteEarlyData<'a> {
@@ -698,12 +695,7 @@ mod connection {
         /// How many bytes you may send.  Writes will become short
         /// once this reaches zero.
         pub fn bytes_left(&self) -> usize {
-            self.sess
-                .inner
-                .core
-                .data
-                .early_data
-                .bytes_left()
+            self.sess.inner.core.data.early_data.bytes_left()
         }
     }
 
@@ -735,16 +727,17 @@ mod connection {
 
     impl fmt::Debug for ClientConnection {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.debug_struct("ClientConnection")
-                .finish()
+            f.debug_struct("ClientConnection").finish()
         }
     }
 
     impl ClientConnection {
         // The usual constructor queues a ClientHello. A continuation must
         // start with empty buffers and never emit a second handshake.
-        #[cfg(all(feature = "native-handoff", target_os = "linux"))]
-        pub(in crate::client) fn from_handoff(core: ConnectionCore<ClientConnectionData>) -> Self {
+        #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
+        pub(in crate::tls::rustls::client) fn from_handoff(
+            core: ConnectionCore<ClientConnectionData>,
+        ) -> Self {
             Self { inner: core.into() }
         }
 
@@ -789,13 +782,7 @@ mod connection {
         /// in this case the data is lost but the connection continues.  You
         /// can tell this happened using `is_early_data_accepted`.
         pub fn early_data(&mut self) -> Option<WriteEarlyData<'_>> {
-            if self
-                .inner
-                .core
-                .data
-                .early_data
-                .is_enabled()
-            {
+            if self.inner.core.data.early_data.is_enabled() {
                 Some(WriteEarlyData::new(self))
             } else {
                 None
@@ -829,7 +816,7 @@ mod connection {
 
         /// Return true if the connection was made with a `ClientConfig` that is FIPS compatible.
         ///
-        /// This is different from [`crate::crypto::CryptoProvider::fips()`]:
+        /// This is different from [`crate::tls::rustls::crypto::CryptoProvider::fips()`]:
         /// it is concerned only with cryptography, whereas this _also_ covers TLS-level
         /// configuration that NIST recommends, as well as ECH HPKE suites if applicable.
         pub fn fips(&self) -> bool {
@@ -837,12 +824,7 @@ mod connection {
         }
 
         fn write_early_data(&mut self, data: &[u8]) -> io::Result<usize> {
-            let sz = self
-                .inner
-                .core
-                .data
-                .early_data
-                .check_write(data.len())?;
+            let sz = self.inner.core.data.early_data.check_write(data.len())?;
             self.inner
                 .send_early_plaintext(&data[..sz])
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
@@ -864,11 +846,11 @@ mod connection {
     }
 
     #[doc(hidden)]
-    impl<'a> TryFrom<&'a mut crate::Connection> for &'a mut ClientConnection {
+    impl<'a> TryFrom<&'a mut crate::tls::rustls::Connection> for &'a mut ClientConnection {
         type Error = ();
 
-        fn try_from(value: &'a mut crate::Connection) -> Result<Self, Self::Error> {
-            use crate::Connection::*;
+        fn try_from(value: &'a mut crate::tls::rustls::Connection) -> Result<Self, Self::Error> {
+            use crate::tls::rustls::Connection::*;
             match value {
                 Client(conn) => Ok(conn),
                 Server(_) => Err(()),
@@ -876,13 +858,13 @@ mod connection {
         }
     }
 
-    impl From<ClientConnection> for crate::Connection {
+    impl From<ClientConnection> for crate::tls::rustls::Connection {
         fn from(conn: ClientConnection) -> Self {
             Self::Client(conn)
         }
     }
 }
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub use connection::{ClientConnection, WriteEarlyData};
 
 impl ConnectionCore<ClientConnectionData> {
@@ -911,7 +893,7 @@ impl ConnectionCore<ClientConnectionData> {
         Ok(Self::new(state, data, common_state))
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub(crate) fn is_early_data_accepted(&self) -> bool {
         self.data.early_data.is_accepted()
     }
@@ -919,7 +901,7 @@ impl ConnectionCore<ClientConnectionData> {
 
 /// Unbuffered version of `ClientConnection`
 ///
-/// See the [`crate::unbuffered`] module docs for more details
+/// See the [`crate::tls::rustls::unbuffered`] module docs for more details
 pub struct UnbufferedClientConnection {
     inner: UnbufferedConnectionCommon<ClientConnectionData>,
 }
@@ -978,14 +960,12 @@ impl UnbufferedClientConnection {
     ///
     /// Should be used with care as it exposes secret key material.
     ///
-    /// See the [`crate::kernel`] documentations for details on prerequisites
+    /// See the [`crate::tls::rustls::kernel`] documentations for details on prerequisites
     /// for calling this method.
     pub fn dangerous_into_kernel_connection(
         self,
     ) -> Result<(ExtractedSecrets, KernelConnection<ClientConnectionData>), Error> {
-        self.inner
-            .core
-            .dangerous_into_kernel_connection()
+        self.inner.core.dangerous_into_kernel_connection()
     }
 
     /// Returns the number of TLS1.3 tickets that have been received.
@@ -1014,13 +994,7 @@ impl TransmitTlsData<'_, ClientConnectionData> {
     ///
     /// IF allowed by the protocol
     pub fn may_encrypt_early_data(&mut self) -> Option<MayEncryptEarlyData<'_>> {
-        if self
-            .conn
-            .core
-            .data
-            .early_data
-            .is_enabled()
-        {
+        if self.conn.core.data.early_data.is_enabled() {
             Some(MayEncryptEarlyData { conn: self.conn })
         } else {
             None
@@ -1085,7 +1059,7 @@ impl fmt::Display for EarlyDataError {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl core::error::Error for EarlyDataError {}
 
 /// State associated with a client connection.
@@ -1093,8 +1067,8 @@ impl core::error::Error for EarlyDataError {}
 pub struct ClientConnectionData {
     pub(super) early_data: EarlyData,
     pub(super) ech_status: EchStatus,
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
-    pub(super) handoff: Option<alloc::boxed::Box<super::handoff::Authentication>>,
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
+    pub(super) handoff: Option<Box<super::handoff::Authentication>>,
 }
 
 impl ClientConnectionData {
@@ -1102,10 +1076,10 @@ impl ClientConnectionData {
         Self {
             early_data: EarlyData::new(),
             ech_status: EchStatus::NotOffered,
-            #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+            #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
             handoff: None,
         }
     }
 }
 
-impl crate::conn::SideData for ClientConnectionData {}
+impl crate::tls::rustls::conn::SideData for ClientConnectionData {}

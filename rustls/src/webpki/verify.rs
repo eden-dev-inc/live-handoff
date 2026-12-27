@@ -7,9 +7,9 @@ use pki_types::{
 
 use super::anchors::RootCertStore;
 use super::pki_error;
-use crate::enums::SignatureScheme;
-use crate::error::{Error, PeerMisbehaved};
-use crate::verify::{DigitallySignedStruct, HandshakeSignatureValid};
+use crate::tls::rustls::enums::SignatureScheme;
+use crate::tls::rustls::error::{Error, PeerMisbehaved};
+use crate::tls::rustls::verify::{DigitallySignedStruct, HandshakeSignatureValid};
 
 /// Verify that the end-entity certificate `end_entity` is a valid server cert
 /// and chains to at least one of the trust anchors in the `roots` [RootCertStore].
@@ -85,10 +85,7 @@ pub struct WebPkiSupportedAlgorithms {
 impl WebPkiSupportedAlgorithms {
     /// Return all the `scheme` items in `mapping`, maintaining order.
     pub fn supported_schemes(&self) -> Vec<SignatureScheme> {
-        self.mapping
-            .iter()
-            .map(|item| item.0)
-            .collect()
+        self.mapping.iter().map(|item| item.0).collect()
     }
 
     /// Return the first item in `mapping` that matches `scheme`.
@@ -265,7 +262,7 @@ pub(crate) fn verify_server_cert_signed_by_trust_anchor_impl(
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::format;
 
@@ -279,14 +276,15 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "aws_lc_rs")]
+    #[cfg(rustls_feature = "aws_lc_rs")]
     #[test]
     fn webpki_supported_algorithms_is_debug() {
         assert_eq!(
             "WebPkiSupportedAlgorithms { all: [ .. ], mapping: [ECDSA_NISTP384_SHA384, ECDSA_NISTP256_SHA256, ECDSA_NISTP521_SHA512, ED25519, RSA_PSS_SHA512, RSA_PSS_SHA384, RSA_PSS_SHA256, RSA_PKCS1_SHA512, RSA_PKCS1_SHA384, RSA_PKCS1_SHA256, ML_DSA_44, ML_DSA_65, ML_DSA_87] }",
             format!(
                 "{:?}",
-                crate::crypto::aws_lc_rs::default_provider().signature_verification_algorithms
+                crate::tls::rustls::crypto::aws_lc_rs::default_provider()
+                    .signature_verification_algorithms
             )
         );
     }

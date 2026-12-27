@@ -30,9 +30,9 @@
 //! [`WriteTraffic`] then it will end up in an appropriate state to convert
 //! into an external connection.
 //!
-//! [client-into]: crate::client::UnbufferedClientConnection::dangerous_into_kernel_connection
-//! [server-into]: crate::server::UnbufferedServerConnection::dangerous_into_kernel_connection
-//! [`WriteTraffic`]: crate::unbuffered::ConnectionState::WriteTraffic
+//! [client-into]: crate::tls::rustls::client::UnbufferedClientConnection::dangerous_into_kernel_connection
+//! [server-into]: crate::tls::rustls::server::UnbufferedServerConnection::dangerous_into_kernel_connection
+//! [`WriteTraffic`]: crate::tls::rustls::unbuffered::ConnectionState::WriteTraffic
 //!
 //! # Cipher Suite Confidentiality Limits
 //! Some cipher suites (notably AES-GCM) have vulnerabilities where they are no
@@ -50,18 +50,20 @@
 //! [`CipherSuiteCommon::confidentiality_limit`] for the cipher suite selected
 //! by the connection.
 //!
-//! [`CipherSuiteCommon::confidentiality_limit`]: crate::CipherSuiteCommon::confidentiality_limit
-//! [`KernelConnection`]: crate::kernel::KernelConnection
+//! [`CipherSuiteCommon::confidentiality_limit`]: crate::tls::rustls::CipherSuiteCommon::confidentiality_limit
+//! [`KernelConnection`]: crate::tls::rustls::kernel::KernelConnection
 
 use alloc::boxed::Box;
 use core::marker::PhantomData;
 
-use crate::client::ClientConnectionData;
-use crate::common_state::Protocol;
-use crate::msgs::codec::Codec;
-use crate::msgs::handshake::{CertificateChain, NewSessionTicketPayloadTls13};
-use crate::quic::Quic;
-use crate::{CommonState, ConnectionTrafficSecrets, Error, ProtocolVersion, SupportedCipherSuite};
+use crate::tls::rustls::client::ClientConnectionData;
+use crate::tls::rustls::common_state::Protocol;
+use crate::tls::rustls::msgs::codec::Codec;
+use crate::tls::rustls::msgs::handshake::{CertificateChain, NewSessionTicketPayloadTls13};
+use crate::tls::rustls::quic::Quic;
+use crate::tls::rustls::{
+    CommonState, ConnectionTrafficSecrets, Error, ProtocolVersion, SupportedCipherSuite,
+};
 
 /// A kernel connection.
 ///
@@ -69,7 +71,7 @@ use crate::{CommonState, ConnectionTrafficSecrets, Error, ProtocolVersion, Suppo
 /// minimal interfaces you need to implement a well-behaved TLS connection on
 /// top of kTLS.
 ///
-/// See the [`crate::kernel`] module docs for more details.
+/// See the [`crate::tls::rustls::kernel`] module docs for more details.
 pub struct KernelConnection<Data> {
     state: Box<dyn KernelState>,
 
@@ -94,9 +96,7 @@ impl<Data> KernelConnection<Data> {
                 .negotiated_version
                 .ok_or(Error::HandshakeNotComplete)?,
             protocol: common.protocol,
-            suite: common
-                .suite
-                .ok_or(Error::HandshakeNotComplete)?,
+            suite: common.suite.ok_or(Error::HandshakeNotComplete)?,
 
             _data: PhantomData,
         })
@@ -165,6 +165,7 @@ impl KernelConnection<ClientConnectionData> {
     ///
     /// Code to parse out the payload should look something like this
     /// ```no_run
+    /// use live_handoff::tls::rustls;
     /// use rustls::{ContentType, HandshakeType};
     /// use rustls::kernel::KernelConnection;
     /// use rustls::client::ClientConnectionData;
@@ -229,8 +230,7 @@ impl KernelConnection<ClientConnectionData> {
             protocol: self.protocol,
             quic: &self.quic,
         };
-        self.state
-            .handle_new_session_ticket(&mut cx, &nst)
+        self.state.handle_new_session_ticket(&mut cx, &nst)
     }
 }
 

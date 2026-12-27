@@ -3,15 +3,18 @@
 use alloc::boxed::Box;
 
 use super::ring_like::aead;
-use crate::crypto::cipher::{AeadKey, Iv, Nonce};
-use crate::error::Error;
-use crate::quic;
+use crate::tls::rustls::crypto::cipher::{AeadKey, Iv, Nonce};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::quic;
 
 pub(crate) struct HeaderProtectionKey(aead::quic::HeaderProtectionKey);
 
 impl HeaderProtectionKey {
     pub(crate) fn new(key: AeadKey, alg: &'static aead::quic::Algorithm) -> Self {
-        Self(aead::quic::HeaderProtectionKey::new(alg, key.as_ref()).unwrap())
+        Self(
+            aead::quic::HeaderProtectionKey::new(alg, key.as_ref())
+                .expect("header protection key matches the negotiated algorithm"),
+        )
     }
 
     fn xor_in_place(
@@ -31,7 +34,9 @@ impl HeaderProtectionKey {
 
         // The `unwrap()` will not panic because `new_mask` returns a
         // non-empty result.
-        let (first_mask, pn_mask) = mask.split_first().unwrap();
+        let (first_mask, pn_mask) = mask
+            .split_first()
+            .expect("header protection masks are nonempty");
 
         // It is OK for the `mask` to be longer than `packet_number`,
         // but a valid `packet_number` will never be longer than `mask`.
@@ -57,11 +62,7 @@ impl HeaderProtectionKey {
         let pn_len = (first_plain & 0x03) as usize + 1;
 
         *first ^= first_mask & bits;
-        for (dst, m) in packet_number
-            .iter_mut()
-            .zip(pn_mask)
-            .take(pn_len)
-        {
+        for (dst, m) in packet_number.iter_mut().zip(pn_mask).take(pn_len) {
             *dst ^= m;
         }
 
@@ -115,7 +116,8 @@ impl PacketKey {
     ) -> Self {
         Self {
             key: aead::LessSafeKey::new(
-                aead::UnboundKey::new(aead_algorithm, key.as_ref()).unwrap(),
+                aead::UnboundKey::new(aead_algorithm, key.as_ref())
+                    .expect("QUIC key matches the negotiated algorithm"),
             ),
             iv,
             confidentiality_limit,
@@ -248,7 +250,7 @@ impl quic::Algorithm for KeyBuilder {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use std::dbg;
@@ -256,9 +258,9 @@ mod tests {
     use super::provider::tls13::{
         TLS13_AES_128_GCM_SHA256_INTERNAL, TLS13_CHACHA20_POLY1305_SHA256_INTERNAL,
     };
-    use crate::common_state::Side;
-    use crate::crypto::tls13::OkmBlock;
-    use crate::quic::*;
+    use crate::tls::rustls::common_state::Side;
+    use crate::tls::rustls::crypto::tls13::OkmBlock;
+    use crate::tls::rustls::quic::*;
 
     fn test_short_packet(version: Version, expected: &[u8]) {
         const PN: u64 = 654360564;
@@ -272,9 +274,7 @@ mod tests {
         let builder = KeyBuilder::new(
             &secret,
             version,
-            TLS13_CHACHA20_POLY1305_SHA256_INTERNAL
-                .quic
-                .unwrap(),
+            TLS13_CHACHA20_POLY1305_SHA256_INTERNAL.quic.unwrap(),
             TLS13_CHACHA20_POLY1305_SHA256_INTERNAL.hkdf_provider,
         );
         let packet = builder.packet_key();
@@ -284,9 +284,7 @@ mod tests {
 
         let mut buf = PLAIN.to_vec();
         let (header, payload) = buf.split_at_mut(4);
-        let tag = packet
-            .encrypt_in_place(PN, header, payload)
-            .unwrap();
+        let tag = packet.encrypt_in_place(PN, header, payload).unwrap();
         buf.extend(tag.as_ref());
 
         let pn_offset = 1;
@@ -301,13 +299,10 @@ mod tests {
         let (header, sample) = buf.split_at_mut(pn_offset + 4);
         let (first, rest) = header.split_at_mut(1);
         let sample = &sample[..hpk.sample_len()];
-        hpk.decrypt_in_place(sample, &mut first[0], rest)
-            .unwrap();
+        hpk.decrypt_in_place(sample, &mut first[0], rest).unwrap();
 
         let (header, payload_tag) = buf.split_at_mut(4);
-        let plain = packet
-            .decrypt_in_place(PN, header, payload_tag)
-            .unwrap();
+        let plain = packet.decrypt_in_place(PN, header, payload_tag).unwrap();
 
         assert_eq!(plain, &PLAIN[4..]);
     }
@@ -347,9 +342,7 @@ mod tests {
                 ][..],
             ),
             TLS13_AES_128_GCM_SHA256_INTERNAL,
-            TLS13_AES_128_GCM_SHA256_INTERNAL
-                .quic
-                .unwrap(),
+            TLS13_AES_128_GCM_SHA256_INTERNAL.quic.unwrap(),
             Side::Client,
             Version::V1,
         );
@@ -396,9 +389,7 @@ mod tests {
         let server = Keys::initial(
             Version::V2,
             TLS13_AES_128_GCM_SHA256_INTERNAL,
-            TLS13_AES_128_GCM_SHA256_INTERNAL
-                .quic
-                .unwrap(),
+            TLS13_AES_128_GCM_SHA256_INTERNAL.quic.unwrap(),
             &icid,
             Side::Server,
         );
@@ -476,9 +467,7 @@ mod tests {
         let builder = KeyBuilder::new(
             &secret,
             Version::V1,
-            TLS13_AES_128_GCM_SHA256_INTERNAL
-                .quic
-                .unwrap(),
+            TLS13_AES_128_GCM_SHA256_INTERNAL.quic.unwrap(),
             TLS13_AES_128_GCM_SHA256_INTERNAL.hkdf_provider,
         );
 
@@ -511,9 +500,7 @@ mod tests {
         let builder = KeyBuilder::new(
             &secret,
             Version::V1,
-            TLS13_AES_128_GCM_SHA256_INTERNAL
-                .quic
-                .unwrap(),
+            TLS13_AES_128_GCM_SHA256_INTERNAL.quic.unwrap(),
             TLS13_AES_128_GCM_SHA256_INTERNAL.hkdf_provider,
         );
         let packet = builder.packet_key();

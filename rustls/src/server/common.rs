@@ -1,6 +1,6 @@
 use pki_types::CertificateDer;
 
-use crate::sign;
+use crate::tls::rustls::sign;
 
 /// ActiveCertifiedKey wraps [`sign::CertifiedKey`] and tracks OSCP state in a single handshake.
 pub(super) struct ActiveCertifiedKey<'a> {

@@ -9,8 +9,8 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::Mutex;
 
-use crate::KeyLog;
-use crate::log::warn;
+use crate::tls::rustls::KeyLog;
+use crate::tls::rustls::log::warn;
 
 // Internal mutable state for KeyLogFile
 struct KeyLogFileInner {
@@ -34,7 +34,7 @@ impl KeyLogFileInner {
         #[cfg(unix)]
         options.mode(0o600);
 
-        #[cfg_attr(not(feature = "logging"), allow(unused_variables))]
+        #[cfg_attr(not(rustls_feature = "logging"), allow(unused_variables))]
         let file = match options.open(path) {
             Ok(f) => Some(f),
             Err(e) => {
@@ -98,11 +98,11 @@ impl KeyLogFile {
 
 impl KeyLog for KeyLogFile {
     fn log(&self, label: &str, client_random: &[u8], secret: &[u8]) {
-        #[cfg_attr(not(feature = "logging"), allow(unused_variables))]
+        #[cfg_attr(not(rustls_feature = "logging"), allow(unused_variables))]
         match self
             .0
             .lock()
-            .unwrap()
+            .expect("key log lock poisoned")
             .try_write(label, client_random, secret)
         {
             Ok(()) => {}
@@ -122,7 +122,7 @@ impl Debug for KeyLogFile {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(rustls_test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -131,31 +131,21 @@ mod tests {
     use super::*;
 
     fn init() {
-        let _ = env_logger::builder()
-            .is_test(true)
-            .try_init();
+        let _ = env_logger::builder().is_test(true).try_init();
     }
 
     #[test]
     fn test_env_var_is_not_set() {
         init();
         let mut inner = KeyLogFileInner::new(None);
-        assert!(
-            inner
-                .try_write("label", b"random", b"secret")
-                .is_ok()
-        );
+        assert!(inner.try_write("label", b"random", b"secret").is_ok());
     }
 
     #[test]
     fn test_env_var_cannot_be_opened() {
         init();
         let mut inner = KeyLogFileInner::new(Some("/dev/does-not-exist".into()));
-        assert!(
-            inner
-                .try_write("label", b"random", b"secret")
-                .is_ok()
-        );
+        assert!(inner.try_write("label", b"random", b"secret").is_ok());
     }
 
     #[cfg(target_os = "linux")]
@@ -163,11 +153,7 @@ mod tests {
     fn test_env_var_cannot_be_written() {
         init();
         let mut inner = KeyLogFileInner::new(Some("/dev/full".into()));
-        assert!(
-            inner
-                .try_write("label", b"random", b"secret")
-                .is_err()
-        );
+        assert!(inner.try_write("label", b"random", b"secret").is_err());
     }
 
     #[test]
@@ -185,11 +171,7 @@ mod tests {
         let inner = KeyLogFileInner::new(Some(path.clone().into()));
         assert!(inner.file.is_some(), "key log file should open");
 
-        let mode = fs::metadata(&path)
-            .expect("metadata")
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
         let _ = fs::remove_file(&path);
 
         assert_eq!(

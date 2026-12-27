@@ -4,12 +4,12 @@ use core::marker::PhantomData;
 use pki_types::{CertificateDer, PrivateKeyDer};
 
 use super::{ResolvesServerCert, ServerConfig, handy};
-use crate::builder::{ConfigBuilder, WantsVerifier};
-use crate::error::Error;
-use crate::sign::{CertifiedKey, SingleCertAndKey};
-use crate::sync::Arc;
-use crate::verify::{ClientCertVerifier, NoClientAuth};
-use crate::{NoKeyLog, compress, versions};
+use crate::tls::rustls::builder::{ConfigBuilder, WantsVerifier};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::sign::{CertifiedKey, SingleCertAndKey};
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::verify::{ClientCertVerifier, NoClientAuth};
+use crate::tls::rustls::{NoKeyLog, compress, versions};
 
 impl ConfigBuilder<ServerConfig, WantsVerifier> {
     /// Choose how to verify client certificates.
@@ -56,7 +56,7 @@ impl ConfigBuilder<ServerConfig, WantsServerCert> {
     ///
     /// `cert_chain` is a vector of DER-encoded certificates.
     /// `key_der` is a DER-encoded private key as PKCS#1, PKCS#8, or SEC1. The
-    /// `aws-lc-rs` and `ring` [`CryptoProvider`][crate::CryptoProvider]s support
+    /// `aws-lc-rs` and `ring` [`CryptoProvider`][crate::tls::rustls::CryptoProvider]s support
     /// all three encodings, but other `CryptoProviders` may not.
     ///
     /// This function fails if `key_der` is invalid, or if the
@@ -77,7 +77,7 @@ impl ConfigBuilder<ServerConfig, WantsServerCert> {
     ///
     /// `cert_chain` is a vector of DER-encoded certificates.
     /// `key_der` is a DER-encoded private key as PKCS#1, PKCS#8, or SEC1. The
-    /// `aws-lc-rs` and `ring` [`CryptoProvider`][crate::CryptoProvider]s support
+    /// `aws-lc-rs` and `ring` [`CryptoProvider`][crate::tls::rustls::CryptoProvider]s support
     /// all three encodings, but other `CryptoProviders` may not.
     /// `ocsp` is a DER-encoded OCSP response.  Ignored if zero length.
     ///
@@ -100,7 +100,7 @@ impl ConfigBuilder<ServerConfig, WantsServerCert> {
 
     /// Sets a custom [`ResolvesServerCert`].
     pub fn with_cert_resolver(self, cert_resolver: Arc<dyn ResolvesServerCert>) -> ServerConfig {
-        #[cfg(feature = "tls12")]
+        #[cfg(rustls_feature = "tls12")]
         let require_ems = self.provider.fips();
 
         ServerConfig {
@@ -109,9 +109,9 @@ impl ConfigBuilder<ServerConfig, WantsServerCert> {
             cert_resolver,
             ignore_client_order: false,
             max_fragment_size: None,
-            #[cfg(feature = "std")]
+            #[cfg(rustls_feature = "std")]
             session_storage: handy::ServerSessionMemoryCache::new(256),
-            #[cfg(not(feature = "std"))]
+            #[cfg(not(rustls_feature = "std"))]
             session_storage: Arc::new(handy::NoServerSessionStorage {}),
             ticketer: Arc::new(handy::NeverProducesTickets {}),
             alpn_protocols: Vec::new(),
@@ -122,7 +122,7 @@ impl ConfigBuilder<ServerConfig, WantsServerCert> {
             send_half_rtt_data: false,
             send_tls13_tickets: 2,
             max_tls13_tickets: 0,
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             require_ems,
             time_provider: self.time_provider,
             cert_compressors: compress::default_cert_compressors().to_vec(),

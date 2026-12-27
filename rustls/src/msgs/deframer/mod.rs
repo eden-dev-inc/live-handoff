@@ -1,8 +1,8 @@
 use core::mem;
 
-use crate::error::{Error, InvalidMessage};
-use crate::msgs::codec::Reader;
-use crate::msgs::message::{
+use crate::tls::rustls::error::{Error, InvalidMessage};
+use crate::tls::rustls::msgs::codec::Reader;
+use crate::tls::rustls::msgs::message::{
     HEADER_SIZE, InboundOpaqueMessage, MessageError, read_opaque_message_header,
 };
 
@@ -95,37 +95,21 @@ pub fn fuzz_deframer(data: &[u8]) {
     assert!(iter.bytes_consumed() <= buf.len());
 }
 
-#[cfg(feature = "std")]
-#[cfg(test)]
+#[cfg(rustls_feature = "std")]
+#[cfg(rustls_test)]
 mod tests {
     use alloc::vec::Vec;
     use std::prelude::v1::*;
 
     use super::*;
-    use crate::ContentType;
+    use crate::tls::rustls::ContentType;
 
     #[test]
     fn iterator_empty_before_header_received() {
-        assert!(
-            DeframerIter::new(&mut [])
-                .next()
-                .is_none()
-        );
-        assert!(
-            DeframerIter::new(&mut [0x16])
-                .next()
-                .is_none()
-        );
-        assert!(
-            DeframerIter::new(&mut [0x16, 0x03])
-                .next()
-                .is_none()
-        );
-        assert!(
-            DeframerIter::new(&mut [0x16, 0x03, 0x03])
-                .next()
-                .is_none()
-        );
+        assert!(DeframerIter::new(&mut []).next().is_none());
+        assert!(DeframerIter::new(&mut [0x16]).next().is_none());
+        assert!(DeframerIter::new(&mut [0x16, 0x03]).next().is_none());
+        assert!(DeframerIter::new(&mut [0x16, 0x03, 0x03]).next().is_none());
         assert!(
             DeframerIter::new(&mut [0x16, 0x03, 0x03, 0x00])
                 .next()

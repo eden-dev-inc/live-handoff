@@ -7,10 +7,10 @@ use std::net::{TcpListener, TcpStream};
 
 use rustls_test::KeyType;
 
-use crate::crypto::aws_lc_rs::{cipher_suite, default_provider};
-use crate::server::WebPkiClientVerifier;
-use crate::sync::Arc;
-use crate::{ClientConfig, RootCertStore, ServerConfig};
+use crate::tls::rustls::crypto::aws_lc_rs::{cipher_suite, default_provider};
+use crate::tls::rustls::server::WebPkiClientVerifier;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::{ClientConfig, RootCertStore, ServerConfig};
 
 pub(crate) const IDENTITY: KeyType = KeyType::EcdsaP256;
 
@@ -20,9 +20,7 @@ pub(crate) fn configs(staple: Vec<u8>) -> (ClientConfig, ServerConfig) {
     provider.cipher_suites = vec![cipher_suite::TLS13_AES_128_GCM_SHA256];
     let provider = Arc::new(provider);
     let mut roots = RootCertStore::empty();
-    roots
-        .add(kt.ca_cert().into_owned())
-        .expect("root");
+    roots.add(kt.ca_cert().into_owned()).expect("root");
     let verifier =
         WebPkiClientVerifier::builder_with_provider(Arc::new(roots.clone()), provider.clone())
             .build()
@@ -50,10 +48,8 @@ pub(crate) fn sockets() -> (TcpStream, TcpStream) {
     let (tcp, _) = listener.accept().expect("accept");
     let timeout = Some(Duration::from_secs(5));
     for fd in [&socket, &tcp] {
-        fd.set_read_timeout(timeout)
-            .expect("timeout");
-        fd.set_write_timeout(timeout)
-            .expect("timeout");
+        fd.set_read_timeout(timeout).expect("timeout");
+        fd.set_write_timeout(timeout).expect("timeout");
     }
     (socket, tcp)
 }

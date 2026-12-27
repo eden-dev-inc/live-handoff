@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 
-use crate::enums::AlertDescription;
-use crate::error::InvalidMessage;
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::enums::AlertLevel;
+use crate::tls::rustls::enums::AlertDescription;
+use crate::tls::rustls::error::InvalidMessage;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::enums::AlertLevel;
 
 #[derive(Debug)]
 pub struct AlertMessagePayload {

@@ -1,11 +1,11 @@
 //! Server-only checks for the original server format.
 
 use super::{Authenticated, Error, Grant, Profile, Server};
-use crate::handoff::TransportKey;
-use crate::handoff::buffers::Pending;
-use crate::handoff::state::{Context, Outgoing};
-use crate::server::server_conn::EarlyDataState;
-use crate::server::tls13;
+use crate::tls::rustls::handoff::TransportKey;
+use crate::tls::rustls::handoff::buffers::Pending;
+use crate::tls::rustls::handoff::state::{Context, Outgoing};
+use crate::tls::rustls::server::server_conn::EarlyDataState;
+use crate::tls::rustls::server::tls13;
 
 impl Profile {
     fn context(&self, grant: &Grant) -> Context<'_> {
@@ -31,13 +31,8 @@ pub(super) fn capture<'a>(server: &'a Server, grant: &Grant) -> Result<Outgoing<
     {
         return Err(Error::Busy);
     }
-    server
-        .check_negotiation()
-        .map_err(|_| Error::Profile)?;
-    server
-        .profile
-        .context(grant)
-        .capture(conn, |_| {})
+    server.check_negotiation().map_err(|_| Error::Profile)?;
+    server.profile.context(grant).capture(conn, |_| {})
 }
 
 pub(super) fn restore(

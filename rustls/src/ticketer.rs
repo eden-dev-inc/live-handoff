@@ -1,16 +1,16 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::mem;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use std::sync::{RwLock, RwLockReadGuard};
 
 use pki_types::UnixTime;
 
-use crate::lock::{Mutex, MutexGuard};
-use crate::server::ProducesTickets;
-#[cfg(not(feature = "std"))]
-use crate::time_provider::TimeProvider;
-use crate::{Error, rand};
+use crate::tls::rustls::lock::{Mutex, MutexGuard};
+use crate::tls::rustls::server::ProducesTickets;
+#[cfg(not(rustls_feature = "std"))]
+use crate::tls::rustls::time_provider::TimeProvider;
+use crate::tls::rustls::{Error, rand};
 
 #[derive(Debug)]
 pub(crate) struct TicketSwitcherState {
@@ -23,12 +23,12 @@ pub(crate) struct TicketSwitcherState {
 /// A ticketer that has a 'current' sub-ticketer and a single
 /// 'previous' ticketer.  It creates a new ticketer every so
 /// often, demoting the current ticketer.
-#[cfg_attr(feature = "std", derive(Debug))]
+#[cfg_attr(rustls_feature = "std", derive(Debug))]
 pub struct TicketSwitcher {
     pub(crate) generator: fn() -> Result<Box<dyn ProducesTickets>, rand::GetRandomFailed>,
     lifetime: u32,
     state: Mutex<TicketSwitcherState>,
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(rustls_feature = "std"))]
     time_provider: &'static dyn TimeProvider,
 }
 
@@ -40,7 +40,7 @@ impl TicketSwitcher {
     /// is used to generate new tickets.  Tickets are accepted for no
     /// longer than twice this duration.  `generator` produces a new
     /// `ProducesTickets` implementation.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     #[deprecated(note = "use TicketRotator instead")]
     pub fn new(
         lifetime: u32,
@@ -67,8 +67,8 @@ impl TicketSwitcher {
     /// is used to generate new tickets.  Tickets are accepted for no
     /// longer than twice this duration.  `generator` produces a new
     /// `ProducesTickets` implementation.
-    #[cfg(not(feature = "std"))]
-    pub fn new<M: crate::lock::MakeMutex>(
+    #[cfg(not(rustls_feature = "std"))]
+    pub fn new<M: crate::tls::rustls::lock::MakeMutex>(
         lifetime: u32,
         generator: fn() -> Result<Box<dyn ProducesTickets>, rand::GetRandomFailed>,
         time_provider: &'static dyn TimeProvider,
@@ -182,44 +182,33 @@ impl ProducesTickets for TicketSwitcher {
     }
 
     fn encrypt(&self, message: &[u8]) -> Option<Vec<u8>> {
-        #[cfg(feature = "std")]
+        #[cfg(rustls_feature = "std")]
         let now = UnixTime::now();
-        #[cfg(not(feature = "std"))]
-        let now = self
-            .time_provider
-            .current_time()
-            .unwrap();
+        #[cfg(not(rustls_feature = "std"))]
+        let now = self.time_provider.current_time().unwrap();
 
-        self.maybe_roll(now)?
-            .current
-            .encrypt(message)
+        self.maybe_roll(now)?.current.encrypt(message)
     }
 
     fn decrypt(&self, ciphertext: &[u8]) -> Option<Vec<u8>> {
-        #[cfg(feature = "std")]
+        #[cfg(rustls_feature = "std")]
         let now = UnixTime::now();
-        #[cfg(not(feature = "std"))]
-        let now = self
-            .time_provider
-            .current_time()
-            .unwrap();
+        #[cfg(not(rustls_feature = "std"))]
+        let now = self.time_provider.current_time().unwrap();
 
         let state = self.maybe_roll(now)?;
 
         // Decrypt with the current key; if that fails, try with the previous.
-        state
-            .current
-            .decrypt(ciphertext)
-            .or_else(|| {
-                state
-                    .previous
-                    .as_ref()
-                    .and_then(|previous| previous.decrypt(ciphertext))
-            })
+        state.current.decrypt(ciphertext).or_else(|| {
+            state
+                .previous
+                .as_ref()
+                .and_then(|previous| previous.decrypt(ciphertext))
+        })
     }
 }
 
-#[cfg(not(feature = "std"))]
+#[cfg(not(rustls_feature = "std"))]
 impl core::fmt::Debug for TicketSwitcher {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("TicketSwitcher")
@@ -230,7 +219,7 @@ impl core::fmt::Debug for TicketSwitcher {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 #[derive(Debug)]
 pub(crate) struct TicketRotatorState {
     current: Box<dyn ProducesTickets>,
@@ -241,14 +230,14 @@ pub(crate) struct TicketRotatorState {
 /// A ticketer that has a 'current' sub-ticketer and a single
 /// 'previous' ticketer.  It creates a new ticketer every so
 /// often, demoting the current ticketer.
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub struct TicketRotator {
     pub(crate) generator: fn() -> Result<Box<dyn ProducesTickets>, rand::GetRandomFailed>,
     lifetime: u32,
     state: RwLock<TicketRotatorState>,
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl TicketRotator {
     /// Creates a new `TicketRotator`, which rotates through sub-ticketers
     /// based on the passage of time.
@@ -324,7 +313,7 @@ impl TicketRotator {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl ProducesTickets for TicketRotator {
     fn lifetime(&self) -> u32 {
         self.lifetime * 2
@@ -335,31 +324,25 @@ impl ProducesTickets for TicketRotator {
     }
 
     fn encrypt(&self, message: &[u8]) -> Option<Vec<u8>> {
-        self.maybe_roll(UnixTime::now())?
-            .current
-            .encrypt(message)
+        self.maybe_roll(UnixTime::now())?.current.encrypt(message)
     }
 
     fn decrypt(&self, ciphertext: &[u8]) -> Option<Vec<u8>> {
         let state = self.maybe_roll(UnixTime::now())?;
 
         // Decrypt with the current key; if that fails, try with the previous.
-        state
-            .current
-            .decrypt(ciphertext)
-            .or_else(|| {
-                state
-                    .previous
-                    .as_ref()
-                    .and_then(|previous| previous.decrypt(ciphertext))
-            })
+        state.current.decrypt(ciphertext).or_else(|| {
+            state
+                .previous
+                .as_ref()
+                .and_then(|previous| previous.decrypt(ciphertext))
+        })
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl core::fmt::Debug for TicketRotator {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("TicketRotator")
-            .finish_non_exhaustive()
+        f.debug_struct("TicketRotator").finish_non_exhaustive()
     }
 }

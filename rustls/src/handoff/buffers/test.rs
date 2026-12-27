@@ -1,19 +1,15 @@
 use alloc::vec;
 
 use super::*;
-use crate::ClientConnection;
-use crate::handoff::test::configs;
-use crate::sync::Arc;
+use crate::tls::rustls::ClientConnection;
+use crate::tls::rustls::handoff::test::configs;
+use crate::tls::rustls::sync::Arc;
 
 fn fresh() -> ClientConnection {
     let (config, _) = configs(Vec::new());
-    let mut conn = ClientConnection::new(
-        Arc::new(config),
-        "localhost"
-            .try_into()
-            .expect("DNS name"),
-    )
-    .expect("connection");
+    let mut conn =
+        ClientConnection::new(Arc::new(config), "localhost".try_into().expect("DNS name"))
+            .expect("connection");
     while conn.sendable_tls.pop().is_some() {}
     conn
 }
@@ -47,16 +43,11 @@ fn only_a_proper_prefix_of_a_supported_record_qualifies() {
 fn protects_exact_cursors_and_leaves_the_original_untouched() {
     let mut conn = fresh();
     conn.restore_handoff_fragment(&[23, 3, 3]);
-    conn.received_plaintext
-        .append(b"discard/private-".to_vec());
-    conn.received_plaintext
-        .append(b"application-body".to_vec());
-    conn.received_plaintext
-        .consume_first_chunk(8);
-    conn.sendable_tls
-        .append(b"sent/pending-".to_vec());
-    conn.sendable_tls
-        .append(b"tail".to_vec());
+    conn.received_plaintext.append(b"discard/private-".to_vec());
+    conn.received_plaintext.append(b"application-body".to_vec());
+    conn.received_plaintext.consume_first_chunk(8);
+    conn.sendable_tls.append(b"sent/pending-".to_vec());
+    conn.sendable_tls.append(b"tail".to_vec());
     conn.sendable_tls.consume_first_chunk(5);
     let sizes = BufferSizes::measure(&conn);
     assert_eq!(
@@ -73,18 +64,11 @@ fn protects_exact_cursors_and_leaves_the_original_untouched() {
     let data = Pending::capture(&conn, sizes)
         .expect("within limits")
         .expect("buffered");
-    data.seal(&key, &mut frame)
-        .expect("sealed");
-    assert!(
-        !frame
-            .windows(24)
-            .any(|w| w == b"private-application-body")
-    );
+    data.seal(&key, &mut frame).expect("sealed");
+    assert!(!frame.windows(24).any(|w| w == b"private-application-body"));
     let open = |frame: &[u8]| {
         let mut reader = Reader::init(frame);
-        reader
-            .take(prefix)
-            .ok_or(Error::Invalid)?;
+        reader.take(prefix).ok_or(Error::Invalid)?;
         Pending::open(sizes, &key, frame, &mut reader)
     };
     let restored = open(&frame).expect("authenticated");
@@ -159,10 +143,7 @@ fn refuses_over_budget_and_incomplete_or_ambiguous_input() {
     for bad in [
         vec![22],
         vec![23, 3, 3, 0, 1],
-        vec![23, 3, 3, 0, 17]
-            .into_iter()
-            .chain([0; 17])
-            .collect(),
+        vec![23, 3, 3, 0, 17].into_iter().chain([0; 17]).collect(),
     ] {
         let mut other = fresh();
         other.restore_handoff_fragment(&bad);
@@ -182,8 +163,7 @@ fn inclusive_maximum_round_trips_and_an_extra_byte_refuses() {
     conn.restore_handoff_fragment(&fragment);
     conn.received_plaintext
         .append(vec![1; caps.unread_plaintext]);
-    conn.sendable_tls
-        .append(vec![2; caps.pending_tls]);
+    conn.sendable_tls.append(vec![2; caps.pending_tls]);
     let key = TransportKey::for_test();
     let mut frame = Vec::new();
     caps.encode(&mut frame);
@@ -242,8 +222,7 @@ fn update_policy_preserves_legacy_bounds_and_rejects_ambiguous_progress() {
     assert_eq!(UPDATE_SIZE, 27);
     for kind in [Output::Application, Output::Request, Output::Reply] {
         let mut encoded = Vec::new();
-        kind.encode(&mut encoded)
-            .expect("known type");
+        kind.encode(&mut encoded).expect("known type");
         let mut reader = Reader::init(&encoded);
         assert_eq!(Output::read(&mut reader), Ok(kind));
         assert_eq!(reader.used(), 1);

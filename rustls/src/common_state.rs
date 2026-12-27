@@ -3,31 +3,33 @@ use alloc::vec::Vec;
 
 use pki_types::CertificateDer;
 
-use crate::conn::kernel::KernelState;
-use crate::crypto::SupportedKxGroup;
-use crate::enums::{AlertDescription, ContentType, HandshakeType, ProtocolVersion};
-use crate::error::{Error, InvalidMessage, PeerMisbehaved};
-#[cfg(all(feature = "native-handoff", target_os = "linux"))]
-use crate::handoff::buffers::Output;
-use crate::hash_hs::HandshakeHash;
-use crate::log::{debug, error, warn};
-use crate::msgs::alert::AlertMessagePayload;
-use crate::msgs::base::Payload;
-use crate::msgs::codec::Codec;
-use crate::msgs::enums::{AlertLevel, KeyUpdateRequest};
-use crate::msgs::fragmenter::MessageFragmenter;
-use crate::msgs::handshake::{CertificateChain, HandshakeMessagePayload, ProtocolName};
-use crate::msgs::message::{
+use crate::tls::rustls::conn::kernel::KernelState;
+use crate::tls::rustls::crypto::SupportedKxGroup;
+use crate::tls::rustls::enums::{AlertDescription, ContentType, HandshakeType, ProtocolVersion};
+use crate::tls::rustls::error::{Error, InvalidMessage, PeerMisbehaved};
+#[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
+use crate::tls::rustls::handoff::buffers::Output;
+use crate::tls::rustls::hash_hs::HandshakeHash;
+use crate::tls::rustls::log::{debug, error, warn};
+use crate::tls::rustls::msgs::alert::AlertMessagePayload;
+use crate::tls::rustls::msgs::base::Payload;
+use crate::tls::rustls::msgs::codec::Codec;
+use crate::tls::rustls::msgs::enums::{AlertLevel, KeyUpdateRequest};
+use crate::tls::rustls::msgs::fragmenter::MessageFragmenter;
+use crate::tls::rustls::msgs::handshake::{
+    CertificateChain, HandshakeMessagePayload, ProtocolName,
+};
+use crate::tls::rustls::msgs::message::{
     Message, MessagePayload, OutboundChunks, OutboundOpaqueMessage, OutboundPlainMessage,
     PlainMessage,
 };
-use crate::record_layer::PreEncryptAction;
-use crate::suites::{PartiallyExtractedSecrets, SupportedCipherSuite};
-#[cfg(feature = "tls12")]
-use crate::tls12::ConnectionSecrets;
-use crate::unbuffered::{EncryptError, InsufficientSizeError};
-use crate::vecbuf::ChunkVecBuffer;
-use crate::{quic, record_layer};
+use crate::tls::rustls::record_layer::PreEncryptAction;
+use crate::tls::rustls::suites::{PartiallyExtractedSecrets, SupportedCipherSuite};
+#[cfg(rustls_feature = "tls12")]
+use crate::tls::rustls::tls12::ConnectionSecrets;
+use crate::tls::rustls::unbuffered::{EncryptError, InsufficientSizeError};
+use crate::tls::rustls::vecbuf::ChunkVecBuffer;
+use crate::tls::rustls::{quic, record_layer};
 
 /// Connection state common to both client and server connections.
 pub struct CommonState {
@@ -50,7 +52,7 @@ pub struct CommonState {
     pub(crate) has_sent_close_notify: bool,
     /// If the peer has signaled end of stream.
     pub(crate) has_received_close_notify: bool,
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub(crate) has_seen_eof: bool,
     pub(crate) peer_certificates: Option<CertificateChain<'static>>,
     message_fragmenter: MessageFragmenter,
@@ -59,7 +61,7 @@ pub struct CommonState {
     queued_key_update_message: Option<Vec<u8>>,
     // Provenance of this batch stays valid across partial socket writes.
     // An empty queue always starts a new batch.
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) handoff_output: Output,
 
     /// Protocol whose key schedule should be used. Unused for TLS < 1.3.
@@ -90,14 +92,14 @@ impl CommonState {
             write_failed: false,
             has_sent_close_notify: false,
             has_received_close_notify: false,
-            #[cfg(feature = "std")]
+            #[cfg(rustls_feature = "std")]
             has_seen_eof: false,
             peer_certificates: None,
             message_fragmenter: MessageFragmenter::default(),
             received_plaintext: ChunkVecBuffer::new(Some(DEFAULT_RECEIVED_PLAINTEXT_LIMIT)),
             sendable_tls: ChunkVecBuffer::new(Some(DEFAULT_BUFFER_LIMIT)),
             queued_key_update_message: None,
-            #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+            #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
             handoff_output: Output::Unsupported,
             protocol: Protocol::Tcp,
             quic: quic::Quic::default(),
@@ -111,7 +113,7 @@ impl CommonState {
 
     /// Returns true if the caller should call [`Connection::write_tls`] as soon as possible.
     ///
-    /// [`Connection::write_tls`]: crate::Connection::write_tls
+    /// [`Connection::write_tls`]: crate::tls::rustls::Connection::write_tls
     pub fn wants_write(&self) -> bool {
         !self.sendable_tls.is_empty()
     }
@@ -122,19 +124,19 @@ impl CommonState {
     /// [`Connection::process_new_packets()`] has been called, this might start to return `false`
     /// while the final handshake packets still need to be extracted from the connection's buffers.
     ///
-    /// [`Connection::process_new_packets()`]: crate::Connection::process_new_packets
+    /// [`Connection::process_new_packets()`]: crate::tls::rustls::Connection::process_new_packets
     pub fn is_handshaking(&self) -> bool {
         !(self.may_send_application_data && self.may_receive_application_data)
     }
 
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) fn handoff_reply(&self) -> &[u8] {
         self.queued_key_update_message
             .as_deref()
             .unwrap_or_default()
     }
 
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) fn handoff_output(&self) -> Output {
         let queue = if self.sendable_tls.is_empty() {
             Output::Application
@@ -148,7 +150,7 @@ impl CommonState {
         }
     }
 
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) fn handoff_limits(&self) -> Option<[u8; 4]> {
         if self.protocol != Protocol::Tcp
             || self.is_handshaking()
@@ -175,7 +177,7 @@ impl CommonState {
         ])
     }
 
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
     pub(crate) fn restore_handoff_limits(&mut self, limits: [u8; 4]) -> Option<()> {
         let counters = &mut self.temper_counters;
         let [alerts, renegotiations, updates, ccs] = limits;
@@ -286,8 +288,7 @@ impl CommonState {
                 Side::Server => HandshakeType::ClientHello,
             };
             if msg.is_handshake_type(reject_ty) {
-                self.temper_counters
-                    .received_renegotiation_request()?;
+                self.temper_counters.received_renegotiation_request()?;
                 self.send_warning_alert(AlertDescription::NoRenegotiation);
                 return Ok(state);
             }
@@ -328,10 +329,7 @@ impl CommonState {
         if records > 0
             && self.negotiated_version == Some(ProtocolVersion::TLSv1_3)
             && self.record_layer.write_seq() > 0
-            && self
-                .record_layer
-                .pre_encrypt_action(records as u64)
-                != PreEncryptAction::Nothing
+            && self.record_layer.pre_encrypt_action(records as u64) != PreEncryptAction::Nothing
         {
             // driven by caller, as we don't have the `State` here
             self.refresh_traffic_keys_pending = true;
@@ -347,19 +345,14 @@ impl CommonState {
             return Ok(0);
         }
 
-        let fragments = self
-            .message_fragmenter
-            .fragment_payload(
-                ContentType::ApplicationData,
-                ProtocolVersion::TLSv1_2,
-                payload.clone(),
-            );
+        let fragments = self.message_fragmenter.fragment_payload(
+            ContentType::ApplicationData,
+            ProtocolVersion::TLSv1_2,
+            payload.clone(),
+        );
 
         for f in 0..fragments.len() {
-            match self
-                .record_layer
-                .pre_encrypt_action(f as u64)
-            {
+            match self.record_layer.pre_encrypt_action(f as u64) {
                 PreEncryptAction::Nothing => {}
                 PreEncryptAction::RefreshOrClose => match self.negotiated_version {
                     Some(ProtocolVersion::TLSv1_3) => {
@@ -384,13 +377,11 @@ impl CommonState {
 
         self.check_required_size(outgoing_tls, fragments)?;
 
-        let fragments = self
-            .message_fragmenter
-            .fragment_payload(
-                ContentType::ApplicationData,
-                ProtocolVersion::TLSv1_2,
-                payload,
-            );
+        let fragments = self.message_fragmenter.fragment_payload(
+            ContentType::ApplicationData,
+            ProtocolVersion::TLSv1_2,
+            payload,
+        );
 
         Ok(self.write_fragments(outgoing_tls, fragments))
     }
@@ -413,9 +404,7 @@ impl CommonState {
     /// Fragment `m`, encrypt the fragments, and then queue
     /// the encrypted fragments for sending.
     pub(crate) fn send_msg_encrypt(&mut self, m: PlainMessage) {
-        let iter = self
-            .message_fragmenter
-            .fragment_message(&m);
+        let iter = self.message_fragmenter.fragment_message(&m);
         for m in iter {
             self.send_single_fragment(m);
         }
@@ -438,33 +427,29 @@ impl CommonState {
         // be out by whatever the cipher+record overhead is.  That's a
         // constant and predictable amount, so it's not a terrible issue.
         let len = match limit {
-            #[cfg(feature = "std")]
-            Limit::Yes => self
-                .sendable_tls
-                .apply_limit(payload.len()),
+            #[cfg(rustls_feature = "std")]
+            Limit::Yes => self.sendable_tls.apply_limit(payload.len()),
             Limit::No => payload.len(),
         };
 
-        let iter = self
-            .message_fragmenter
-            .fragment_payload(
-                ContentType::ApplicationData,
-                ProtocolVersion::TLSv1_2,
-                payload.split_at(len).0,
-            );
+        let iter = self.message_fragmenter.fragment_payload(
+            ContentType::ApplicationData,
+            ProtocolVersion::TLSv1_2,
+            payload.split_at(len).0,
+        );
 
         // Check the record limit for the last fragment before encrypting any of them, so
         // that a write crossing the limit is not sent in part.
-        if let Some(last) = (iter.len() as u64).checked_sub(1) {
-            if !self.check_pre_encrypt_action(last) {
-                // RefreshOrClose sets `write_failed`; the Refuse action does
-                // not, and preserves the historical silent drop.
-                return if self.write_failed {
-                    Err(Error::EncryptError)
-                } else {
-                    Ok(len)
-                };
-            }
+        if let Some(last) = (iter.len() as u64).checked_sub(1)
+            && !self.check_pre_encrypt_action(last)
+        {
+            // RefreshOrClose sets `write_failed`; the Refuse action does
+            // not, and preserves the historical silent drop.
+            return if self.write_failed {
+                Err(Error::EncryptError)
+            } else {
+                Ok(len)
+            };
         }
 
         let mut sent = 0;
@@ -489,7 +474,7 @@ impl CommonState {
     }
 
     fn send_single_fragment(&mut self, m: OutboundPlainMessage<'_>) {
-        #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+        #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
         {
             self.handoff_output = if m.typ == ContentType::ApplicationData
                 && self.handoff_output() == Output::Application
@@ -518,10 +503,7 @@ impl CommonState {
     ///
     /// Returns `false` if that record must not be encrypted.
     fn check_pre_encrypt_action(&mut self, add: u64) -> bool {
-        match self
-            .record_layer
-            .pre_encrypt_action(add)
-        {
+        match self.record_layer.pre_encrypt_action(add) {
             PreEncryptAction::Nothing => true,
 
             // Close connection once we start to run out of
@@ -611,7 +593,7 @@ impl CommonState {
 
     pub(crate) fn perhaps_write_key_update(&mut self) {
         if let Some(message) = self.queued_key_update_message.take() {
-            #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+            #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
             {
                 self.handoff_output = Output::Unsupported;
             }
@@ -635,22 +617,18 @@ impl CommonState {
                     );
                     let mut bytes = Vec::new();
                     m.payload.encode(&mut bytes);
-                    self.quic
-                        .hs_queue
-                        .push_back((must_encrypt, bytes));
+                    self.quic.hs_queue.push_back((must_encrypt, bytes));
                 }
                 return;
             }
         }
         if !must_encrypt {
-            #[cfg(all(feature = "native-handoff", target_os = "linux"))]
+            #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
             {
                 self.handoff_output = Output::Unsupported;
             }
             let msg = &m.into();
-            let iter = self
-                .message_fragmenter
-                .fragment_message(msg);
+            let iter = self.message_fragmenter.fragment_message(msg);
             for m in iter {
                 self.queue_tls_message(m.to_unencrypted_opaque());
             }
@@ -661,23 +639,15 @@ impl CommonState {
 
     pub(crate) fn take_received_plaintext(&mut self, bytes: Payload<'_>) {
         self.temper_counters.received_app_data();
-        self.received_plaintext
-            .append(bytes.into_vec());
+        self.received_plaintext.append(bytes.into_vec());
     }
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub(crate) fn start_encryption_tls12(&mut self, secrets: &ConnectionSecrets, side: Side) {
         let (dec, enc) = secrets.make_cipher_pair(side);
         self.record_layer
-            .prepare_message_encrypter(
-                enc,
-                secrets
-                    .suite()
-                    .common
-                    .confidentiality_limit,
-            );
-        self.record_layer
-            .prepare_message_decrypter(dec);
+            .prepare_message_encrypter(enc, secrets.suite().common.confidentiality_limit);
+        self.record_layer.prepare_message_decrypter(dec);
     }
 
     pub(crate) fn missing_extension(&mut self, why: PeerMisbehaved) -> Error {
@@ -709,8 +679,7 @@ impl CommonState {
         // (except, for no good reason, user_cancelled).
         let err = Error::AlertReceived(alert.description);
         if alert.level == AlertLevel::Warning {
-            self.temper_counters
-                .received_warning_alert()?;
+            self.temper_counters.received_warning_alert()?;
             if self.is_tls13() && alert.description != AlertDescription::UserCanceled {
                 return Err(self.send_fatal_alert(AlertDescription::DecodeError, err));
             }
@@ -756,7 +725,7 @@ impl CommonState {
     ///
     /// Does nothing if any `close_notify` or fatal alert was already sent.
     ///
-    /// [`Connection::write_tls`]: crate::Connection::write_tls
+    /// [`Connection::write_tls`]: crate::tls::rustls::Connection::write_tls
     pub fn send_close_notify(&mut self) {
         if self.sent_fatal_alert {
             return;
@@ -817,10 +786,7 @@ impl CommonState {
         }
 
         for m in fragments {
-            let em = self
-                .record_layer
-                .encrypt_outgoing(m)
-                .encode();
+            let em = self.record_layer.encrypt_outgoing(m).encode();
 
             let len = em.len();
             outgoing_tls[written..written + len].copy_from_slice(&em);
@@ -831,14 +797,11 @@ impl CommonState {
     }
 
     pub(crate) fn set_max_fragment_size(&mut self, new: Option<usize>) -> Result<(), Error> {
-        self.message_fragmenter
-            .set_max_fragment_size(new)
+        self.message_fragmenter.set_max_fragment_size(new)
     }
 
     pub(crate) fn get_alpn_protocol(&self) -> Option<&[u8]> {
-        self.alpn_protocol
-            .as_ref()
-            .map(AsRef::as_ref)
+        self.alpn_protocol.as_ref().map(AsRef::as_ref)
     }
 
     /// Returns true if the caller should call [`Connection::read_tls`] as soon
@@ -848,8 +811,8 @@ impl CommonState {
     /// this returns false.  If your application respects this mechanism,
     /// only one full TLS message will be buffered by rustls.
     ///
-    /// [`Connection::reader`]: crate::Connection::reader
-    /// [`Connection::read_tls`]: crate::Connection::read_tls
+    /// [`Connection::reader`]: crate::tls::rustls::Connection::reader
+    /// [`Connection::read_tls`]: crate::tls::rustls::Connection::read_tls
     pub fn wants_read(&self) -> bool {
         // We want to read more data all the time, except when we have unprocessed plaintext.
         // This provides back-pressure to the TCP buffers. We also don't want to read more after
@@ -878,8 +841,7 @@ impl CommonState {
         &mut self,
         key_update_request: &KeyUpdateRequest,
     ) -> Result<bool, Error> {
-        self.temper_counters
-            .received_key_update_request()?;
+        self.temper_counters.received_key_update_request()?;
 
         match key_update_request {
             KeyUpdateRequest::UpdateNotRequested => Ok(false),
@@ -901,12 +863,11 @@ impl CommonState {
     }
 
     pub(crate) fn received_tls13_change_cipher_spec(&mut self) -> Result<(), Error> {
-        self.temper_counters
-            .received_tls13_change_cipher_spec()
+        self.temper_counters.received_tls13_change_cipher_spec()
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl CommonState {
     /// Send plaintext application data, fragmenting and
     /// encrypting it as it goes out.
@@ -986,7 +947,7 @@ pub enum HandshakeKind {
 /// Values of this structure are returned from [`Connection::process_new_packets`]
 /// and tell the caller the current I/O state of the TLS connection.
 ///
-/// [`Connection::process_new_packets`]: crate::Connection::process_new_packets
+/// [`Connection::process_new_packets`]: crate::tls::rustls::Connection::process_new_packets
 #[derive(Debug, Eq, PartialEq)]
 pub struct IoState {
     tls_bytes_to_write: usize,
@@ -998,7 +959,7 @@ impl IoState {
     /// How many bytes could be written by [`Connection::write_tls`] if called
     /// right now.  A non-zero value implies [`CommonState::wants_write`].
     ///
-    /// [`Connection::write_tls`]: crate::Connection::write_tls
+    /// [`Connection::write_tls`]: crate::tls::rustls::Connection::write_tls
     pub fn tls_bytes_to_write(&self) -> usize {
         self.tls_bytes_to_write
     }
@@ -1023,8 +984,10 @@ impl IoState {
 }
 
 pub(crate) trait State<Data>: Send + Sync {
-    #[cfg(all(feature = "native-handoff", target_os = "linux"))]
-    fn handoff_schedule(&self) -> Option<&crate::tls13::key_schedule::KeyScheduleTraffic> {
+    #[cfg(all(rustls_feature = "native-handoff", target_os = "linux"))]
+    fn handoff_schedule(
+        &self,
+    ) -> Option<&crate::tls::rustls::tls13::key_schedule::KeyScheduleTraffic> {
         None
     }
 
@@ -1104,7 +1067,7 @@ impl Protocol {
 }
 
 enum Limit {
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     Yes,
     No,
 }
@@ -1223,8 +1186,7 @@ impl<'a, const TLS13: bool> HandshakeFlight<'a, TLS13> {
     pub(crate) fn add(&mut self, hs: HandshakeMessagePayload<'_>) {
         let start_len = self.body.len();
         hs.encode(&mut self.body);
-        self.transcript
-            .add(&self.body[start_len..]);
+        self.transcript.add(&self.body[start_len..]);
     }
 
     pub(crate) fn finish(self, common: &mut CommonState) {
@@ -1241,7 +1203,7 @@ impl<'a, const TLS13: bool> HandshakeFlight<'a, TLS13> {
     }
 }
 
-#[cfg(feature = "tls12")]
+#[cfg(rustls_feature = "tls12")]
 pub(crate) type HandshakeFlightTls12<'a> = HandshakeFlight<'a, false>;
 pub(crate) type HandshakeFlightTls13<'a> = HandshakeFlight<'a, true>;
 

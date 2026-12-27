@@ -3,8 +3,8 @@ use core::time::Duration;
 use std::time::Instant;
 
 use super::*;
-use crate::handoff::CLEARED;
-use crate::handoff::test::{IDENTITY, configs, sockets};
+use crate::tls::rustls::handoff::CLEARED;
+use crate::tls::rustls::handoff::test::{IDENTITY, configs, sockets};
 
 fn cleared() -> usize {
     CLEARED.with(|count| count.get())
@@ -21,15 +21,11 @@ fn client_retains_per_connection_limits_and_clears_transfer_buffers() {
         let conn = ServerConnection::new(Arc::new(server)).expect("server");
         let mut stream = StreamOwned::new(conn, accepted);
         let mut request = [0];
-        stream
-            .read_exact(&mut request)
-            .expect("first");
+        stream.read_exact(&mut request).expect("first");
         assert_eq!(request, [1]);
         stream.write_all(b"a").expect("reply");
         stream.flush().expect("flush");
-        stream
-            .read_exact(&mut request)
-            .expect("after refusal");
+        stream.read_exact(&mut request).expect("after refusal");
         assert_eq!(request, [2]);
     });
     let profile = Profile::new(
@@ -39,14 +35,10 @@ fn client_retains_per_connection_limits_and_clears_transfer_buffers() {
     )
     .expect("profile");
     let mut original = Client::new(profile.clone(), socket).expect("original");
-    original
-        .write_all(&[1])
-        .expect("request");
+    original.write_all(&[1]).expect("request");
     original.flush().expect("flush");
     let mut reply = [0];
-    original
-        .read_exact(&mut reply)
-        .expect("reply");
+    original.read_exact(&mut reply).expect("reply");
     assert_eq!(reply, *b"a");
 
     // Exercise the private codec in isolation. The process-level fixture
@@ -80,19 +72,8 @@ fn client_retains_per_connection_limits_and_clears_transfer_buffers() {
         .handoff_progress()
         .expect("progress");
     assert!(progress.0 > 0 && progress.1 > 0 && progress.0 != progress.1);
-    assert_eq!(
-        original
-            .connection()
-            .tls13_tickets_received(),
-        2
-    );
-    assert_eq!(
-        original
-            .checked_auth()
-            .expect("client auth")
-            .ocsp,
-        staple
-    );
+    assert_eq!(original.connection().tls13_tickets_received(), 2);
+    assert_eq!(original.checked_auth().expect("client auth").ocsp, staple);
 
     let start = cleared();
     let key = TransportKey::for_test();
@@ -108,27 +89,15 @@ fn client_retains_per_connection_limits_and_clears_transfer_buffers() {
     assert_eq!(cleared(), start + 3);
     assert_eq!(staged.record_layer.handoff_progress(), Some(progress));
     assert_eq!(staged.handoff_limits(), Some(limits));
-    assert!(
-        staged
-            .restore_handoff_limits([u8::MAX; 4])
-            .is_none()
-    );
+    assert!(staged.restore_handoff_limits([u8::MAX; 4]).is_none());
     assert_eq!(staged.handoff_limits(), Some(limits));
     assert_eq!(staged.tls13_tickets_received(), 2);
     assert_eq!(
-        staged
-            .core
-            .data
-            .handoff
-            .as_deref()
-            .expect("verified")
-            .ocsp,
+        staged.core.data.handoff.as_deref().expect("verified").ocsp,
         staple
     );
     assert_eq!(
-        staged
-            .negotiated_key_exchange_group()
-            .map(|g| g.name()),
+        staged.negotiated_key_exchange_group().map(|g| g.name()),
         original
             .connection()
             .negotiated_key_exchange_group()
@@ -164,15 +133,10 @@ fn client_retains_per_connection_limits_and_clears_transfer_buffers() {
         .ocsp = vec![0; MAX_STAPLE + 1];
     assert!(matches!(original.capture(&grant), Err(Error::Profile)));
     assert_eq!(
-        original
-            .connection()
-            .record_layer
-            .handoff_progress(),
+        original.connection().record_layer.handoff_progress(),
         Some(progress)
     );
-    original
-        .write_all(&[2])
-        .expect("original remains usable");
+    original.write_all(&[2]).expect("original remains usable");
     original.flush().expect("flush");
     peer.join().expect("upstream");
 }

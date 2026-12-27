@@ -4,7 +4,7 @@ The below list reflects the support provided with the default crate features.
 Items marked with an asterisk `*` can be extended or altered via public
 APIs ([`CryptoProvider`] for example).
 
-[`CryptoProvider`]: crate::crypto::CryptoProvider
+[`CryptoProvider`]: crate::tls::rustls::crypto::CryptoProvider
 
 ## Current features
 
@@ -37,7 +37,7 @@ APIs ([`CryptoProvider`] for example).
       in browsers.  It is also not supported by the WebPKI, because the
       CA/Browser Forum Baseline Requirements do not support it for publicly
       trusted certificates.
-[^2]: See [the documentation][crate::manual::_05_defaults#about-the-post-quantum-secure-key-exchange-x25519mlkem768]
+[^2]: See [the documentation][crate::tls::rustls::manual::_05_defaults#about-the-post-quantum-secure-key-exchange-x25519mlkem768]
 
 ## Non-features
 

@@ -13,10 +13,10 @@ use pki_types::{
 
 use super::ring_like::rand::SystemRandom;
 use super::ring_like::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair, RsaKeyPair};
-use crate::crypto::signer::{Signer, SigningKey, public_key_to_spki};
-use crate::enums::{SignatureAlgorithm, SignatureScheme};
-use crate::error::Error;
-use crate::sync::Arc;
+use crate::tls::rustls::crypto::signer::{Signer, SigningKey, public_key_to_spki};
+use crate::tls::rustls::enums::{SignatureAlgorithm, SignatureScheme};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::sync::Arc;
 
 /// Parse `der` as any supported key encoding/type, returning
 /// the first which works.
@@ -533,14 +533,14 @@ impl Debug for Ed25519Signer {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use alloc::format;
 
     use pki_types::{PrivatePkcs1KeyDer, PrivateSec1KeyDer};
 
     use super::*;
-    use crate::pki_types::PrivateKeyDer;
+    use crate::tls::rustls::pki_types::PrivateKeyDer;
 
     #[test]
     fn can_load_ecdsa_nistp256_pkcs8() {
@@ -588,11 +588,7 @@ mod tests {
         );
         assert_eq!(s.scheme(), SignatureScheme::ECDSA_NISTP256_SHA256);
         // nb. signature is variable length and asn.1-encoded
-        assert!(
-            s.sign(b"hello")
-                .unwrap()
-                .starts_with(&[0x30])
-        );
+        assert!(s.sign(b"hello").unwrap().starts_with(&[0x30]));
     }
 
     #[test]
@@ -641,11 +637,7 @@ mod tests {
         );
         assert_eq!(s.scheme(), SignatureScheme::ECDSA_NISTP384_SHA384);
         // nb. signature is variable length and asn.1-encoded
-        assert!(
-            s.sign(b"hello")
-                .unwrap()
-                .starts_with(&[0x30])
-        );
+        assert!(s.sign(b"hello").unwrap().starts_with(&[0x30]));
     }
 
     #[test]
@@ -698,11 +690,7 @@ mod tests {
         );
         assert_eq!(s.scheme(), SignatureScheme::ECDSA_NISTP521_SHA512);
         // nb. signature is variable length and asn.1-encoded
-        assert!(
-            s.sign(b"hello")
-                .unwrap()
-                .starts_with(&[0x30])
-        );
+        assert!(s.sign(b"hello").unwrap().starts_with(&[0x30]));
     }
 
     #[test]
@@ -730,9 +718,7 @@ mod tests {
             k.choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256])
                 .is_none()
         );
-        let s = k
-            .choose_scheme(&[SignatureScheme::ED25519])
-            .unwrap();
+        let s = k.choose_scheme(&[SignatureScheme::ED25519]).unwrap();
         assert_eq!(format!("{s:?}"), "Ed25519Signer { scheme: ED25519 }");
         assert_eq!(s.scheme(), SignatureScheme::ED25519);
         assert_eq!(s.sign(b"hello").unwrap().len(), 64);
@@ -771,14 +757,9 @@ mod tests {
             k.choose_scheme(&[SignatureScheme::ECDSA_NISTP256_SHA256])
                 .is_none()
         );
-        assert!(
-            k.choose_scheme(&[SignatureScheme::ED25519])
-                .is_none()
-        );
+        assert!(k.choose_scheme(&[SignatureScheme::ED25519]).is_none());
 
-        let s = k
-            .choose_scheme(&[SignatureScheme::RSA_PSS_SHA256])
-            .unwrap();
+        let s = k.choose_scheme(&[SignatureScheme::RSA_PSS_SHA256]).unwrap();
         assert_eq!(format!("{s:?}"), "RsaSigner { scheme: RSA_PSS_SHA256 }");
         assert_eq!(s.scheme(), SignatureScheme::RSA_PSS_SHA256);
         assert_eq!(s.sign(b"hello").unwrap().len(), 256);
@@ -834,11 +815,7 @@ mod benchmarks {
             .unwrap();
 
         b.iter(|| {
-            test::black_box(
-                signer
-                    .sign(SAMPLE_TLS13_MESSAGE)
-                    .unwrap(),
-            );
+            test::black_box(signer.sign(SAMPLE_TLS13_MESSAGE).unwrap());
         });
     }
 
@@ -853,11 +830,7 @@ mod benchmarks {
             .unwrap();
 
         b.iter(|| {
-            test::black_box(
-                signer
-                    .sign(SAMPLE_TLS13_MESSAGE)
-                    .unwrap(),
-            );
+            test::black_box(signer.sign(SAMPLE_TLS13_MESSAGE).unwrap());
         });
     }
 
@@ -867,16 +840,10 @@ mod benchmarks {
             &include_bytes!("../../testdata/eddsakey.der")[..],
         ));
         let sk = super::any_supported_type(&key).unwrap();
-        let signer = sk
-            .choose_scheme(&[SignatureScheme::ED25519])
-            .unwrap();
+        let signer = sk.choose_scheme(&[SignatureScheme::ED25519]).unwrap();
 
         b.iter(|| {
-            test::black_box(
-                signer
-                    .sign(SAMPLE_TLS13_MESSAGE)
-                    .unwrap(),
-            );
+            test::black_box(signer.sign(SAMPLE_TLS13_MESSAGE).unwrap());
         });
     }
 
@@ -891,11 +858,7 @@ mod benchmarks {
             .unwrap();
 
         b.iter(|| {
-            test::black_box(
-                signer
-                    .sign(SAMPLE_TLS13_MESSAGE)
-                    .unwrap(),
-            );
+            test::black_box(signer.sign(SAMPLE_TLS13_MESSAGE).unwrap());
         });
     }
 
@@ -910,11 +873,7 @@ mod benchmarks {
             .unwrap();
 
         b.iter(|| {
-            test::black_box(
-                signer
-                    .sign(SAMPLE_TLS13_MESSAGE)
-                    .unwrap(),
-            );
+            test::black_box(signer.sign(SAMPLE_TLS13_MESSAGE).unwrap());
         });
     }
 
@@ -929,11 +888,7 @@ mod benchmarks {
             .unwrap();
 
         b.iter(|| {
-            test::black_box(
-                signer
-                    .sign(SAMPLE_TLS13_MESSAGE)
-                    .unwrap(),
-            );
+            test::black_box(signer.sign(SAMPLE_TLS13_MESSAGE).unwrap());
         });
     }
 

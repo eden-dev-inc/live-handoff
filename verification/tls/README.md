@@ -18,11 +18,11 @@ The replacement can serve only after observing a commit and source exit, passing
 
 ## Where the proof stops
 
-Anneal checks one pure function in the fork, compiled in isolation. The trace model assumes the worker code dispatches the actions as specified. In particular, a source consumes its owner before sending, rollback consumes the prepared handle, and the receiver starts at the commit check. The model assumes authentic signals for this grant, truthful process observations, correct policy results and a supervisor that prevents competing access. It makes no claim about TLS cryptography, Linux, the compiler, a particular deployed binary, availability or how long the handoff takes.
+Anneal checks one pure function in the embedded module, compiled in isolation. The trace model assumes the worker code dispatches the actions as specified. In particular, a source consumes its owner before sending, rollback consumes the prepared handle, and the receiver starts at the commit check. The model assumes authentic signals for this grant, truthful process observations, correct policy results and a supervisor that prevents competing access. It makes no claim about TLS cryptography, Linux, the compiler, a particular deployed binary, availability or how long the handoff takes.
 
 Live preflight runs while the source still owns the application endpoint. The split API enters the existing prepared state only after capture and readiness. The trace abstracts setup and continued service on A. It does not prove the scheduling or timing of these steps.
 
-The source check pins the Rust decision, its driver, both callers, the source and buffer boundaries, and the Lean inputs. A digest match alone does not run a proof. The [two-build example](../../docs/tls.md#try-both-roles) exercises the actual sockets and both role-specific checks. In the revocation case the replacement has permission to stage, then fails reauthorization after source exit. The connection closes.
+The source check pins the Rust decision, the module and build profile, its driver, both callers, the source and buffer boundaries, and the Lean inputs. A digest match alone does not run a proof. The [two-build example](../../docs/tls.md#try-both-roles) exercises the actual sockets and both role-specific checks. In the revocation case the replacement has permission to stage, then fails reauthorization after source exit. The connection closes.
 
 ## Run from a checkout
 
@@ -38,20 +38,20 @@ python3 -IB verification/tls/verify.py --check-source
 python3 -IB verification/tls/verify.py --output "$review/accepted"
 ```
 
-The checker copies `rustls/src/handoff/activation.rs` byte for byte into a minimal Rust 2021 crate. [The request](request.json) selects that decision. The [pinned Anneal release](https://github.com/google/anneal/releases/tag/anneal-v0.2.0-alpha.19) supplies Rust 1.98.0-nightly (`f8a08b688`) and Lean 4.35.0. This check uses experimental MIR Profile v2. Review the [assumptions](https://github.com/google/anneal/blob/anneal-v0.2.0-alpha.19/docs/alpha.md) about compiler capture, the modeled subset, the Lean kernel and the build environment.
+The checker copies `rustls/src/handoff/activation.rs` byte for byte into a minimal Rust 2024 crate. [The request](request.json) selects that decision. The [pinned Anneal release](https://github.com/google/anneal/releases/tag/anneal-v0.2.0-alpha.19) supplies Rust 1.98.0-nightly (`f8a08b688`) and Lean 4.35.0. This check uses experimental MIR Profile v2. Review the [assumptions](https://github.com/google/anneal/blob/anneal-v0.2.0-alpha.19/docs/alpha.md) about compiler capture, the modeled subset, the Lean kernel and the build environment.
 
 Expect `selected_unit_verified` in `receipt.json`. The checker requires the selected function, compiler identity, source and capture hashes, proof modules, kernel replay and an untainted receipt without proof placeholders. Keep the receipt with its inputs and artifacts privately. Compiler metadata can contain local paths.
 
-## Run from the paired archives
+## Run from a packaged release
 
-The Live Handoff archive contains these proof sources and the checker. The matching fork archive contains the Rust code. Verify their checksums before unpacking both into an empty directory. Use the same tool setup above. From the directory containing both unpacked packages run the following command.
+The archive contains the embedded Rust sources, both specifications and their checkers. Verify the checksum before unpacking it into an empty directory. Use the tools above. From the unpacked package root, run each proof with a new output directory.
 
 ```sh
-python3 -IB live-handoff-0.5.0/verification/tls/verify.py \
-  --fork live-handoff-rustls-0.1.3 --output "$review/packaged"
+python3 -IB verification/tls/verify.py --output "$review/packaged-tls"
+python3 -IB verification/confirmation/verify.py --output "$review/packaged-rollout"
 ```
 
-Use the full check on the exact release pair before uploading either crate. After any input change, review the statement, both Rust callers and the enum order before updating [sources.json](sources.json) and checking the new pair.
+Repeat the checks against the exact package before release. If an input changes, review the statement, both Rust callers and the enum order before updating [sources.json](sources.json).
 
 ## Check that early activation fails
 

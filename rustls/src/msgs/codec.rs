@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
-use crate::error::InvalidMessage;
+use crate::tls::rustls::error::InvalidMessage;
 
 /// Wrapper over a slice of bytes that allows reading chunks from
 /// with the current position state held using a cursor.
@@ -134,7 +134,7 @@ impl Codec<'_> for u8 {
 }
 
 pub(crate) fn put_u16(v: u16, out: &mut [u8]) {
-    let out: &mut [u8; 2] = (&mut out[..2]).try_into().unwrap();
+    let out: &mut [u8; 2] = (&mut out[..2]).try_into().expect("two-byte output slice");
     *out = u16::to_be_bytes(v);
 }
 
@@ -194,7 +194,9 @@ impl Codec<'_> for u32 {
 }
 
 pub(crate) fn put_u64(v: u64, bytes: &mut [u8]) {
-    let bytes: &mut [u8; 8] = (&mut bytes[..8]).try_into().unwrap();
+    let bytes: &mut [u8; 8] = (&mut bytes[..8])
+        .try_into()
+        .expect("eight-byte output slice");
     *bytes = u64::to_be_bytes(v);
 }
 
@@ -365,7 +367,7 @@ impl Drop for LengthPrefixedBuffer<'_> {
                 debug_assert!(len <= 0xffff);
                 let out: &mut [u8; 2] = (&mut self.buf[self.len_offset..self.len_offset + 2])
                     .try_into()
-                    .unwrap();
+                    .expect("two bytes reserved for the encoded length");
                 *out = u16::to_be_bytes(len as u16);
             }
             ListLength::U24 { .. } => {
@@ -374,14 +376,14 @@ impl Drop for LengthPrefixedBuffer<'_> {
                 let len_bytes = u32::to_be_bytes(len as u32);
                 let out: &mut [u8; 3] = (&mut self.buf[self.len_offset..self.len_offset + 3])
                     .try_into()
-                    .unwrap();
+                    .expect("three bytes reserved for the encoded length");
                 out.copy_from_slice(&len_bytes[1..]);
             }
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::prelude::v1::*;
     use std::vec;

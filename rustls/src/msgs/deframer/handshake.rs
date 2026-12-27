@@ -3,10 +3,10 @@ use core::mem;
 use core::ops::Range;
 
 use super::buffers::{BufferProgress, Coalescer, Delocator, Locator};
-use crate::error::InvalidMessage;
-use crate::msgs::codec::{Codec, u24};
-use crate::msgs::message::InboundPlainMessage;
-use crate::{ContentType, ProtocolVersion};
+use crate::tls::rustls::error::InvalidMessage;
+use crate::tls::rustls::msgs::codec::{Codec, u24};
+use crate::tls::rustls::msgs::message::InboundPlainMessage;
+use crate::tls::rustls::{ContentType, ProtocolVersion};
 
 #[derive(Debug)]
 pub(crate) struct HandshakeDeframer {
@@ -53,11 +53,7 @@ impl HandshakeDeframer {
         //
         // we cannot merge these processes, because `coalesce` mutates the underlying
         // buffer, and `msg` borrows it.
-        if let Some(_last_incomplete) = self
-            .spans
-            .last()
-            .filter(|span| !span.is_complete())
-        {
+        if let Some(_last_incomplete) = self.spans.last().filter(|span| !span.is_complete()) {
             self.spans.push(FragmentSpan {
                 version: msg.version,
                 size: None,
@@ -216,14 +212,12 @@ impl HandshakeDeframer {
     /// Returns an index into `spans` for the first non-complete span:
     /// this will never be the last item.
     fn requires_coalesce(&self) -> Option<usize> {
-        self.spans
-            .split_last()
-            .and_then(|(_last, elements)| {
-                elements
-                    .iter()
-                    .enumerate()
-                    .find_map(|(i, span)| (!span.is_complete()).then_some(i))
-            })
+        self.spans.split_last().and_then(|(_last, elements)| {
+            elements
+                .iter()
+                .enumerate()
+                .find_map(|(i, span)| (!span.is_complete()).then_some(i))
+        })
     }
 }
 
@@ -277,7 +271,7 @@ impl Iterator for DissectHandshakeIter<'_, '_> {
 
         // safety: header[1..] is exactly 3 bytes, so `u24::read_bytes` cannot fail
         let size = u24::read_bytes(&header[1..])
-            .unwrap()
+            .expect("complete three-byte handshake length")
             .into();
 
         let available = if size < rest.len() {
@@ -327,9 +321,7 @@ impl<'b> Iterator for HandshakeIter<'_, 'b> {
             InboundPlainMessage {
                 typ: ContentType::Handshake,
                 version: next_span.version,
-                payload: self
-                    .containing_buffer
-                    .slice_from_range(&next_span.bounds),
+                payload: self.containing_buffer.slice_from_range(&next_span.bounds),
             },
             discard,
         ))
@@ -375,12 +367,12 @@ const HANDSHAKE_HEADER_LEN: usize = 1 + 3;
 /// service.
 const MAX_HANDSHAKE_SIZE: usize = 0xffff;
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::vec;
 
     use super::*;
-    use crate::msgs::deframer::DeframerIter;
+    use crate::tls::rustls::msgs::deframer::DeframerIter;
 
     fn add_bytes(hs: &mut HandshakeDeframer, slice: &[u8], within: &[u8]) {
         let msg = InboundPlainMessage {

@@ -1,4 +1,4 @@
-#![cfg(any(feature = "ring", feature = "aws_lc_rs"))]
+#![cfg(any(rustls_feature = "ring", rustls_feature = "aws_lc_rs"))]
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -6,44 +6,46 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use pki_types::{CertificateDer, ServerName};
 
-use crate::client::{ClientConfig, ClientConnection, Resumption, Tls12Resumption};
-use crate::crypto::CryptoProvider;
-use crate::enums::{CipherSuite, ProtocolVersion, SignatureScheme};
-use crate::msgs::base::PayloadU16;
-use crate::msgs::codec::Reader;
-use crate::msgs::enums::{Compression, NamedGroup};
-use crate::msgs::handshake::{
+use crate::tls::rustls::client::{ClientConfig, ClientConnection, Resumption, Tls12Resumption};
+use crate::tls::rustls::crypto::CryptoProvider;
+use crate::tls::rustls::enums::{CipherSuite, ProtocolVersion, SignatureScheme};
+use crate::tls::rustls::msgs::base::PayloadU16;
+use crate::tls::rustls::msgs::codec::Reader;
+use crate::tls::rustls::msgs::enums::{Compression, NamedGroup};
+use crate::tls::rustls::msgs::handshake::{
     ClientHelloPayload, HandshakeMessagePayload, HandshakePayload, HelloRetryRequest, Random,
     ServerHelloPayload, SessionId,
 };
-use crate::msgs::message::{Message, MessagePayload, OutboundOpaqueMessage};
-use crate::sync::Arc;
-use crate::{Error, PeerIncompatible, PeerMisbehaved, RootCertStore};
+use crate::tls::rustls::msgs::message::{Message, MessagePayload, OutboundOpaqueMessage};
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::{Error, PeerIncompatible, PeerMisbehaved, RootCertStore};
 
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use std::sync::OnceLock;
 
     use super::super::*;
-    use crate::client::AlwaysResolvesClientRawPublicKeys;
-    use crate::crypto::cipher::MessageEncrypter;
-    use crate::crypto::tls13::OkmBlock;
-    use crate::enums::CertificateType;
-    use crate::msgs::base::PayloadU8;
-    use crate::msgs::ccs::ChangeCipherSpecPayload;
-    use crate::msgs::enums::ECCurveType;
-    use crate::msgs::handshake::{
+    use crate::tls::rustls::client::AlwaysResolvesClientRawPublicKeys;
+    use crate::tls::rustls::crypto::cipher::MessageEncrypter;
+    use crate::tls::rustls::crypto::tls13::OkmBlock;
+    use crate::tls::rustls::enums::CertificateType;
+    use crate::tls::rustls::msgs::base::PayloadU8;
+    use crate::tls::rustls::msgs::ccs::ChangeCipherSpecPayload;
+    use crate::tls::rustls::msgs::enums::ECCurveType;
+    use crate::tls::rustls::msgs::handshake::{
         CertificateChain, EcParameters, HelloRetryRequestExtensions, KeyShareEntry,
         ServerEcdhParams, ServerExtensions, ServerKeyExchange, ServerKeyExchangeParams,
         ServerKeyExchangePayload,
     };
-    use crate::msgs::message::PlainMessage;
-    use crate::pki_types::pem::PemObject;
-    use crate::pki_types::{PrivateKeyDer, UnixTime};
-    use crate::sign::CertifiedKey;
-    use crate::tls13::key_schedule::{derive_traffic_iv, derive_traffic_key};
-    use crate::verify::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-    use crate::{DigitallySignedStruct, DistinguishedName, KeyLog, version};
+    use crate::tls::rustls::msgs::message::PlainMessage;
+    use crate::tls::rustls::pki_types::pem::PemObject;
+    use crate::tls::rustls::pki_types::{PrivateKeyDer, UnixTime};
+    use crate::tls::rustls::sign::CertifiedKey;
+    use crate::tls::rustls::tls13::key_schedule::{derive_traffic_iv, derive_traffic_key};
+    use crate::tls::rustls::verify::{
+        HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+    };
+    use crate::tls::rustls::{DigitallySignedStruct, DistinguishedName, KeyLog, version};
 
     /// Tests that session_ticket(35) extension
     /// is not sent if the client does not support TLS 1.2.
@@ -79,7 +81,7 @@ mod tests {
 
     #[test]
     fn test_client_does_not_offer_sha1() {
-        for version in crate::ALL_VERSIONS {
+        for version in crate::tls::rustls::ALL_VERSIONS {
             let config =
                 ClientConfig::builder_with_provider(super::provider::default_provider().into())
                     .with_protocol_versions(&[version])
@@ -136,7 +138,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     #[test]
     fn test_client_rejects_no_extended_master_secret_extension_when_require_ems_or_fips() {
         let mut config =
@@ -171,8 +173,7 @@ mod tests {
                 }),
             )),
         };
-        conn.read_tls(&mut sh.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut sh.into_wire_bytes().as_slice()).unwrap();
 
         assert_eq!(
             conn.process_new_packets(),
@@ -208,7 +209,7 @@ mod tests {
     }
 
     /// Regression test for <https://github.com/seanmonstar/reqwest/issues/2191>
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     #[test]
     fn test_client_with_custom_verifier_can_accept_ecdsa_sha1_signatures() {
         let verifier = Arc::new(ExpectSha1EcdsaVerifier::default());
@@ -241,8 +242,7 @@ mod tests {
                 }),
             )),
         };
-        conn.read_tls(&mut sh.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut sh.into_wire_bytes().as_slice()).unwrap();
         conn.process_new_packets().unwrap();
 
         let cert = Message {
@@ -291,11 +291,7 @@ mod tests {
             .unwrap();
         conn.process_new_packets().unwrap();
 
-        assert!(
-            verifier
-                .seen_sha1_signature
-                .load(Ordering::SeqCst)
-        );
+        assert!(verifier.seen_sha1_signature.load(Ordering::SeqCst));
     }
 
     #[derive(Debug, Default)]
@@ -322,8 +318,7 @@ mod tests {
             dss: &DigitallySignedStruct,
         ) -> Result<HandshakeSignatureValid, Error> {
             assert_eq!(dss.scheme, SignatureScheme::ECDSA_SHA1_Legacy);
-            self.seen_sha1_signature
-                .store(true, Ordering::SeqCst);
+            self.seen_sha1_signature.store(true, Ordering::SeqCst);
             Ok(HandshakeSignatureValid::assertion())
         }
 
@@ -427,8 +422,7 @@ mod tests {
                 }),
             )),
         };
-        conn.read_tls(&mut sh.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut sh.into_wire_bytes().as_slice()).unwrap();
         conn.process_new_packets().unwrap();
 
         let ee = Message {
@@ -442,8 +436,7 @@ mod tests {
         let enc_ee = encrypter
             .encrypt(PlainMessage::from(ee).borrow_outbound(), 0)
             .unwrap();
-        conn.read_tls(&mut enc_ee.encode().as_slice())
-            .unwrap();
+        conn.read_tls(&mut enc_ee.encode().as_slice()).unwrap();
         conn.process_new_packets().map(|_| ())
     }
 
@@ -481,8 +474,7 @@ mod tests {
                 }),
             )),
         };
-        conn.read_tls(&mut sh.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut sh.into_wire_bytes().as_slice()).unwrap();
         conn.process_new_packets().unwrap();
 
         // A change_cipher_spec protected under the handshake keys is not a
@@ -496,8 +488,7 @@ mod tests {
         let enc_ccs = encrypter
             .encrypt(PlainMessage::from(ccs).borrow_outbound(), 0)
             .unwrap();
-        conn.read_tls(&mut enc_ccs.encode().as_slice())
-            .unwrap();
+        conn.read_tls(&mut enc_ccs.encode().as_slice()).unwrap();
         assert_eq!(
             conn.process_new_packets().unwrap_err(),
             PeerMisbehaved::IllegalMiddleboxChangeCipherSpec.into()
@@ -523,10 +514,7 @@ mod tests {
             .load_private_key(client_key())
             .unwrap();
         let public_key_as_cert = vec![CertificateDer::from(
-            key.public_key()
-                .unwrap()
-                .as_ref()
-                .to_vec(),
+            key.public_key().unwrap().as_ref().to_vec(),
         )];
         CertifiedKey::new(public_key_as_cert, key)
     }
@@ -539,7 +527,7 @@ mod tests {
     }
 
     fn x25519_provider() -> CryptoProvider {
-        // ensures X25519 is offered irrespective of cfg(feature = "fips"), which eases
+        // ensures X25519 is offered irrespective of cfg(rustls_feature = "fips"), which eases
         // creation of fake server messages.
         CryptoProvider {
             kx_groups: vec![super::provider::kx_group::X25519],
@@ -654,10 +642,7 @@ mod tests {
                 .tls13()
                 .unwrap();
 
-            let secret = self
-                .server_handshake_secret
-                .get()
-                .unwrap();
+            let secret = self.server_handshake_secret.get().unwrap();
 
             let expander = cipher_suite
                 .hkdf_provider
@@ -677,41 +662,37 @@ mod tests {
 
         fn log(&self, label: &str, _client_random: &[u8], secret: &[u8]) {
             if label == "SERVER_HANDSHAKE_TRAFFIC_SECRET" {
-                self.server_handshake_secret
-                    .set(secret.to_vec())
-                    .unwrap();
+                self.server_handshake_secret.set(secret.to_vec()).unwrap();
             }
         }
     }
 }
 
 // invalid with fips, as we can't offer X25519 separately
-#[cfg(all(feature = "aws-lc-rs", not(feature = "fips")))]
+#[cfg(all(rustls_feature = "aws-lc-rs", not(rustls_feature = "fips")))]
 #[test]
 fn hybrid_kx_component_share_offered_if_supported_separately() {
     let ch = client_hello_sent_for_config(
-        ClientConfig::builder_with_provider(crate::crypto::aws_lc_rs::default_provider().into())
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots())
-            .with_no_client_auth(),
+        ClientConfig::builder_with_provider(
+            crate::tls::rustls::crypto::aws_lc_rs::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots())
+        .with_no_client_auth(),
     )
     .unwrap();
 
-    let key_shares = ch
-        .extensions
-        .key_shares
-        .as_ref()
-        .unwrap();
+    let key_shares = ch.extensions.key_shares.as_ref().unwrap();
     assert_eq!(key_shares.len(), 2);
     assert_eq!(key_shares[0].group, NamedGroup::X25519MLKEM768);
     assert_eq!(key_shares[1].group, NamedGroup::X25519);
 }
 
-#[cfg(feature = "aws-lc-rs")]
+#[cfg(rustls_feature = "aws-lc-rs")]
 #[test]
 fn hybrid_kx_component_share_not_offered_unless_supported_separately() {
-    use crate::crypto::aws_lc_rs;
+    use crate::tls::rustls::crypto::aws_lc_rs;
     let provider = CryptoProvider {
         kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768],
         ..aws_lc_rs::default_provider()
@@ -725,11 +706,7 @@ fn hybrid_kx_component_share_not_offered_unless_supported_separately() {
     )
     .unwrap();
 
-    let key_shares = ch
-        .extensions
-        .key_shares
-        .as_ref()
-        .unwrap();
+    let key_shares = ch.extensions.key_shares.as_ref().unwrap();
     assert_eq!(key_shares.len(), 1);
     assert_eq!(key_shares[0].group, NamedGroup::X25519MLKEM768);
 }

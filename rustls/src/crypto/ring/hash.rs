@@ -3,8 +3,8 @@
 use alloc::boxed::Box;
 
 use super::ring_like::digest;
-use crate::crypto;
-use crate::msgs::enums::HashAlgorithm;
+use crate::tls::rustls::crypto;
+use crate::tls::rustls::msgs::enums::HashAlgorithm;
 
 pub(crate) static SHA256: Hash = Hash(&digest::SHA256, HashAlgorithm::SHA256);
 pub(crate) static SHA384: Hash = Hash(&digest::SHA384, HashAlgorithm::SHA384);

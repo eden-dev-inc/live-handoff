@@ -42,12 +42,13 @@ jobs:
       - name: Exercise the packaged examples as external consumers
         run: bash scripts/verify-package.sh
       - name: Check registry packaging without publishing
-        run: cargo publish --workspace --locked --dry-run --registry crates-io
+        run: cargo publish --locked --dry-run --registry crates-io
       - name: Record the exact candidate
         run: |
           stage="$RUNNER_TEMP/review"
           mkdir "$stage"
-          cp target/package/live-handoff-*.crate "$stage/"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          cp "target/package/live-handoff-$version.crate" "$stage/"
           git rev-parse HEAD > "$stage/SOURCE"
           rustc -Vv > "$stage/RUSTC"
           cd "$stage"

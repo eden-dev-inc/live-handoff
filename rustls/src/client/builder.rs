@@ -4,15 +4,15 @@ use core::marker::PhantomData;
 use pki_types::{CertificateDer, PrivateKeyDer};
 
 use super::client_conn::Resumption;
-use crate::builder::{ConfigBuilder, WantsVerifier};
-use crate::client::{ClientConfig, EchMode, ResolvesClientCert, handy};
-use crate::error::Error;
-use crate::key_log::NoKeyLog;
-use crate::sign::{CertifiedKey, SingleCertAndKey};
-use crate::sync::Arc;
-use crate::versions::TLS13;
-use crate::webpki::{self, WebPkiServerVerifier};
-use crate::{WantsVersions, compress, verify, versions};
+use crate::tls::rustls::builder::{ConfigBuilder, WantsVerifier};
+use crate::tls::rustls::client::{ClientConfig, EchMode, ResolvesClientCert, handy};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::key_log::NoKeyLog;
+use crate::tls::rustls::sign::{CertifiedKey, SingleCertAndKey};
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::versions::TLS13;
+use crate::tls::rustls::webpki::{self, WebPkiServerVerifier};
+use crate::tls::rustls::{WantsVersions, compress, verify, versions};
 
 impl ConfigBuilder<ClientConfig, WantsVersions> {
     /// Enable Encrypted Client Hello (ECH) in the given mode.
@@ -21,9 +21,9 @@ impl ConfigBuilder<ClientConfig, WantsVersions> {
     /// requirement to support ECH.
     ///
     /// The `ClientConfig` that will be produced by this builder will be specific to the provided
-    /// [`crate::client::EchConfig`] and may not be appropriate for all connections made by the program.
+    /// [`crate::tls::rustls::client::EchConfig`] and may not be appropriate for all connections made by the program.
     /// In this case the configuration should only be shared by connections intended for domains
-    /// that offer the provided [`crate::client::EchConfig`] in their DNS zone.
+    /// that offer the provided [`crate::tls::rustls::client::EchConfig`] in their DNS zone.
     pub fn with_ech(
         self,
         mode: EchMode,
@@ -52,9 +52,7 @@ impl ConfigBuilder<ClientConfig, WantsVerifier> {
         self,
         root_store: impl Into<Arc<webpki::RootCertStore>>,
     ) -> ConfigBuilder<ClientConfig, WantsClientCert> {
-        let algorithms = self
-            .provider
-            .signature_verification_algorithms;
+        let algorithms = self.provider.signature_verification_algorithms;
         self.with_webpki_verifier(
             WebPkiServerVerifier::new_without_revocation(root_store, algorithms).into(),
         )
@@ -91,9 +89,9 @@ impl ConfigBuilder<ClientConfig, WantsVerifier> {
 pub(super) mod danger {
     use core::marker::PhantomData;
 
-    use crate::client::WantsClientCert;
-    use crate::sync::Arc;
-    use crate::{ClientConfig, ConfigBuilder, WantsVerifier, verify};
+    use crate::tls::rustls::client::WantsClientCert;
+    use crate::tls::rustls::sync::Arc;
+    use crate::tls::rustls::{ClientConfig, ConfigBuilder, WantsVerifier, verify};
 
     /// Accessor for dangerous configuration options.
     #[derive(Debug)]
@@ -139,7 +137,7 @@ impl ConfigBuilder<ClientConfig, WantsClientCert> {
     ///
     /// `cert_chain` is a vector of DER-encoded certificates.
     /// `key_der` is a DER-encoded private key as PKCS#1, PKCS#8, or SEC1. The
-    /// `aws-lc-rs` and `ring` [`CryptoProvider`][crate::CryptoProvider]s support
+    /// `aws-lc-rs` and `ring` [`CryptoProvider`][crate::tls::rustls::CryptoProvider]s support
     /// all three encodings, but other `CryptoProviders` may not.
     ///
     /// This function fails if `key_der` is invalid.
@@ -162,7 +160,7 @@ impl ConfigBuilder<ClientConfig, WantsClientCert> {
         self,
         client_auth_cert_resolver: Arc<dyn ResolvesClientCert>,
     ) -> ClientConfig {
-        #[cfg(feature = "tls12")]
+        #[cfg(rustls_feature = "tls12")]
         let require_ems = self.provider.fips();
 
         ClientConfig {
@@ -178,7 +176,7 @@ impl ConfigBuilder<ClientConfig, WantsClientCert> {
             key_log: Arc::new(NoKeyLog {}),
             enable_secret_extraction: false,
             enable_early_data: false,
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             require_ems,
             time_provider: self.time_provider,
             cert_compressors: compress::default_cert_compressors().to_vec(),

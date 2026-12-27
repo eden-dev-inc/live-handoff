@@ -1,9 +1,9 @@
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
-use crate::server::ClientHello;
-use crate::sync::Arc;
-use crate::{server, sign};
+use crate::tls::rustls::server::ClientHello;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::{server, sign};
 
 /// Something which never stores sessions.
 #[derive(Debug)]
@@ -24,14 +24,14 @@ impl server::StoresServerSessions for NoServerSessionStorage {
     }
 }
 
-#[cfg(any(feature = "std", feature = "hashbrown"))]
+#[cfg(any(rustls_feature = "std", rustls_feature = "hashbrown"))]
 mod cache {
     use alloc::vec::Vec;
     use core::fmt::{Debug, Formatter};
 
-    use crate::lock::Mutex;
-    use crate::sync::Arc;
-    use crate::{limited_cache, server};
+    use crate::tls::rustls::lock::Mutex;
+    use crate::tls::rustls::sync::Arc;
+    use crate::tls::rustls::{limited_cache, server};
 
     /// An implementer of `StoresServerSessions` that stores everything
     /// in memory.  It enforces a limit on the number of stored sessions
@@ -44,7 +44,7 @@ mod cache {
         /// Make a new ServerSessionMemoryCache.  `size` is the maximum
         /// number of stored sessions, and may be rounded-up for
         /// efficiency.
-        #[cfg(feature = "std")]
+        #[cfg(rustls_feature = "std")]
         pub fn new(size: usize) -> Arc<Self> {
             Arc::new(Self {
                 cache: Mutex::new(limited_cache::LimitedCache::new(size)),
@@ -54,8 +54,8 @@ mod cache {
         /// Make a new ServerSessionMemoryCache.  `size` is the maximum
         /// number of stored sessions, and may be rounded-up for
         /// efficiency.
-        #[cfg(not(feature = "std"))]
-        pub fn new<M: crate::lock::MakeMutex>(size: usize) -> Arc<Self> {
+        #[cfg(not(rustls_feature = "std"))]
+        pub fn new<M: crate::tls::rustls::lock::MakeMutex>(size: usize) -> Arc<Self> {
             Arc::new(Self {
                 cache: Mutex::new::<M>(limited_cache::LimitedCache::new(size)),
             })
@@ -66,7 +66,7 @@ mod cache {
         fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
             self.cache
                 .lock()
-                .unwrap()
+                .expect("server session cache lock poisoned")
                 .insert(key, value);
             true
         }
@@ -74,13 +74,16 @@ mod cache {
         fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
             self.cache
                 .lock()
-                .unwrap()
+                .expect("server session cache lock poisoned")
                 .get(key)
                 .cloned()
         }
 
         fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
-            self.cache.lock().unwrap().remove(key)
+            self.cache
+                .lock()
+                .expect("server session cache lock poisoned")
+                .remove(key)
         }
 
         fn can_cache(&self) -> bool {
@@ -90,17 +93,16 @@ mod cache {
 
     impl Debug for ServerSessionMemoryCache {
         fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
-            f.debug_struct("ServerSessionMemoryCache")
-                .finish()
+            f.debug_struct("ServerSessionMemoryCache").finish()
         }
     }
 
-    #[cfg(test)]
+    #[cfg(rustls_test)]
     mod tests {
         use std::vec;
 
         use super::*;
-        use crate::server::StoresServerSessions;
+        use crate::tls::rustls::server::StoresServerSessions;
 
         #[test]
         fn test_serversessionmemorycache_accepts_put() {
@@ -157,7 +159,7 @@ mod cache {
     }
 }
 
-#[cfg(any(feature = "std", feature = "hashbrown"))]
+#[cfg(any(rustls_feature = "std", rustls_feature = "hashbrown"))]
 pub use cache::ServerSessionMemoryCache;
 
 /// Something which never produces tickets.
@@ -203,19 +205,19 @@ impl server::ResolvesServerCert for AlwaysResolvesServerRawPublicKeys {
     }
 }
 
-#[cfg(any(feature = "std", feature = "hashbrown"))]
+#[cfg(any(rustls_feature = "std", rustls_feature = "hashbrown"))]
 mod sni_resolver {
     use alloc::string::{String, ToString};
     use core::fmt::Debug;
 
     use pki_types::{DnsName, ServerName};
 
-    use crate::error::Error;
-    use crate::hash_map::HashMap;
-    use crate::server::ClientHello;
-    use crate::sync::Arc;
-    use crate::webpki::{ParsedCertificate, verify_server_name};
-    use crate::{server, sign};
+    use crate::tls::rustls::error::Error;
+    use crate::tls::rustls::hash_map::HashMap;
+    use crate::tls::rustls::server::ClientHello;
+    use crate::tls::rustls::sync::Arc;
+    use crate::tls::rustls::webpki::{ParsedCertificate, verify_server_name};
+    use crate::tls::rustls::{server, sign};
 
     /// Something that resolves do different cert chains/keys based
     /// on client-supplied server name (via SNI).
@@ -259,8 +261,7 @@ mod sni_resolver {
                 .and_then(|cert| verify_server_name(&cert, &server_name))?;
 
             if let ServerName::DnsName(name) = server_name {
-                self.by_name
-                    .insert(name.as_ref().to_string(), Arc::new(ck));
+                self.by_name.insert(name.as_ref().to_string(), Arc::new(ck));
             }
             Ok(())
         }
@@ -277,10 +278,10 @@ mod sni_resolver {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(rustls_test)]
     mod tests {
         use super::*;
-        use crate::server::ResolvesServerCert;
+        use crate::tls::rustls::server::ResolvesServerCert;
 
         #[test]
         fn test_resolvesservercertusingsni_requires_sni() {
@@ -304,9 +305,7 @@ mod sni_resolver {
         #[test]
         fn test_resolvesservercertusingsni_handles_unknown_name() {
             let rscsni = ResolvesServerCertUsingSni::new();
-            let name = DnsName::try_from("hello.com")
-                .unwrap()
-                .to_owned();
+            let name = DnsName::try_from("hello.com").unwrap().to_owned();
             assert!(
                 rscsni
                     .resolve(ClientHello {
@@ -325,15 +324,15 @@ mod sni_resolver {
     }
 }
 
-#[cfg(any(feature = "std", feature = "hashbrown"))]
+#[cfg(any(rustls_feature = "std", rustls_feature = "hashbrown"))]
 pub use sni_resolver::ResolvesServerCertUsingSni;
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::vec;
 
     use super::*;
-    use crate::server::{ProducesTickets, StoresServerSessions};
+    use crate::tls::rustls::server::{ProducesTickets, StoresServerSessions};
 
     #[test]
     fn test_noserversessionstorage_drops_put() {

@@ -18,7 +18,10 @@
 //! See the [worker guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md)
 //! for scheduling, pre-commit rollback and a two-build example.
 
-pub use rustls;
+/// The embedded fork. Use these configuration types for both handoff roles.
+#[path = "../rustls/src/lib.rs"]
+pub mod rustls;
+
 pub use rustls::client::handoff as client;
 pub use rustls::handoff::{
     BufferSizes, Endpoint, Error, Grant, Observer, Phase, Prepared, Refused, Setup, Worker,

@@ -1,9 +1,9 @@
-#[cfg(not(feature = "std"))]
+#[cfg(not(rustls_feature = "std"))]
 pub use no_std_lock::*;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 pub use std_lock::*;
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 mod std_lock {
     use std::sync::Mutex as StdMutex;
     pub use std::sync::MutexGuard;
@@ -32,13 +32,13 @@ mod std_lock {
     }
 }
 
-#[cfg(not(feature = "std"))]
+#[cfg(not(rustls_feature = "std"))]
 mod no_std_lock {
     use alloc::boxed::Box;
     use core::fmt::Debug;
     use core::ops::DerefMut;
 
-    use crate::sync::Arc;
+    use crate::tls::rustls::sync::Arc;
 
     /// A no-std compatible wrapper around [`Lock`].
     #[derive(Debug)]

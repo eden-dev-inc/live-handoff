@@ -22,11 +22,11 @@ use zeroize::Zeroizing;
 use super::activation::{Check, Decision, decide};
 use super::{Error, Grant, Role, TransferBuffer, Worker, established, state};
 use super::{Measurements, Phase};
-use crate::client::Resumption;
-use crate::common_state::Side;
-use crate::server::handoff::restrict;
-use crate::sync::Arc;
-use crate::{
+use crate::tls::rustls::client::Resumption;
+use crate::tls::rustls::common_state::Side;
+use crate::tls::rustls::server::handoff::restrict;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::{
     ClientConfig, ClientConnection, ConnectionCommon, NoKeyLog, ServerConfig, ServerConnection,
     SideData, StreamOwned,
 };
@@ -51,9 +51,7 @@ pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 pub(crate) fn cookie(socket: &TcpStream) -> Result<u64, Error> {
-    socket
-        .peer_addr()
-        .map_err(|_| Error::Unauthorized)?;
+    socket.peer_addr().map_err(|_| Error::Unauthorized)?;
     let id = socket_cookie(socket).map_err(|_| Error::Unauthorized)?;
     if id == 0 {
         return Err(Error::Unauthorized);
@@ -166,7 +164,7 @@ impl Write for Timed {
 pub(crate) struct TransportKey(RandomizedNonceKey);
 
 impl TransportKey {
-    #[cfg(all(test, not(feature = "fips")))]
+    #[cfg(all(rustls_test, not(rustls_feature = "fips")))]
     pub(crate) fn for_test() -> Self {
         let mut key = TransferBuffer([0u8; 32]);
         aws_lc_rs::rand::fill(&mut key.0).expect("random");
@@ -269,8 +267,7 @@ impl Channel<ServerConnection> {
     pub(crate) fn send(&mut self, state: state::Outgoing<'_>) -> Result<(), Error> {
         // Retire the one-use wrapping key before waiting for readiness.
         let frame = Zeroizing::new(state.seal(&self.key.take().ok_or(Error::Invalid)?)?);
-        self.tls
-            .write_all(&(frame.len() as u32).to_be_bytes())?;
+        self.tls.write_all(&(frame.len() as u32).to_be_bytes())?;
         self.tls.write_all(&frame)?;
         self.tls.flush()?;
         let mut response = [0; READY.len()];

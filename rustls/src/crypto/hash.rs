@@ -1,6 +1,6 @@
 use alloc::boxed::Box;
 
-pub use crate::msgs::enums::HashAlgorithm;
+pub use crate::tls::rustls::msgs::enums::HashAlgorithm;
 
 /// Describes a single cryptographic hash function.
 ///

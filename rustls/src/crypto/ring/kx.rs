@@ -5,10 +5,10 @@ use core::fmt;
 
 use super::ring_like::agreement;
 use super::ring_like::rand::SystemRandom;
-use crate::crypto::{ActiveKeyExchange, FfdheGroup, SharedSecret, SupportedKxGroup};
-use crate::error::{Error, PeerMisbehaved};
-use crate::msgs::enums::NamedGroup;
-use crate::rand::GetRandomFailed;
+use crate::tls::rustls::crypto::{ActiveKeyExchange, FfdheGroup, SharedSecret, SupportedKxGroup};
+use crate::tls::rustls::error::{Error, PeerMisbehaved};
+use crate::tls::rustls::msgs::enums::NamedGroup;
+use crate::tls::rustls::rand::GetRandomFailed;
 
 /// A key-exchange group supported by *ring*.
 struct KxGroup {
@@ -45,9 +45,7 @@ impl SupportedKxGroup for KxGroup {
         let priv_key = agreement::EphemeralPrivateKey::generate(self.agreement_algorithm, &rng)
             .map_err(|_| GetRandomFailed)?;
 
-        let pub_key = priv_key
-            .compute_public_key()
-            .map_err(|_| GetRandomFailed)?;
+        let pub_key = priv_key.compute_public_key().map_err(|_| GetRandomFailed)?;
 
         Ok(Box::new(KeyExchange {
             name: self.name,
@@ -151,7 +149,7 @@ impl ActiveKeyExchange for KeyExchange {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::format;
 

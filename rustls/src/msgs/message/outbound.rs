@@ -1,10 +1,10 @@
 use alloc::vec::Vec;
 
 use super::{HEADER_SIZE, MAX_PAYLOAD, MessageError, PlainMessage};
-use crate::enums::{ContentType, ProtocolVersion};
-use crate::msgs::base::Payload;
-use crate::msgs::codec::{Codec, Reader};
-use crate::record_layer::RecordLayer;
+use crate::tls::rustls::enums::{ContentType, ProtocolVersion};
+use crate::tls::rustls::msgs::base::Payload;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::record_layer::RecordLayer;
 
 /// A TLS frame, named `TLSPlaintext` in the standard.
 ///
@@ -61,10 +61,7 @@ impl<'a> OutboundChunks<'a> {
             Self::Multiple {
                 chunks,
                 start: 0,
-                end: chunks
-                    .iter()
-                    .map(|chunk| chunk.len())
-                    .sum(),
+                end: chunks.iter().map(|chunk| chunk.len()).sum(),
             }
         }
     }
@@ -306,7 +303,7 @@ pub(crate) fn read_opaque_message_header(
     Ok((typ, version, len))
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::{println, vec};
 
@@ -399,12 +396,7 @@ mod tests {
             for end in start..128 {
                 for mid in 0..(end - start) {
                     let witness = owner[start..end].split_at(mid);
-                    let split_payload = payload
-                        .split_at(end)
-                        .0
-                        .split_at(start)
-                        .1
-                        .split_at(mid);
+                    let split_payload = payload.split_at(end).0.split_at(start).1.split_at(mid);
                     assert_eq!(
                         witness.0,
                         split_payload.0.to_vec(),

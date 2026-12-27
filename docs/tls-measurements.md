@@ -8,7 +8,7 @@ A committed TLS endpoint still needs its source process to exit. The [split API]
 
 ## Reproduce the run
 
-Use Linux x86-64, the [TLS example prerequisites](tls.md#try-both-roles) and a clean Git checkout. Reserve enough CPU, file descriptors, tasks and memory for the workload. Start with the small case. The launcher builds two release applications against the unpacked packages and runs one OpenSSL peer per loopback connection. It uses fresh local test identities. It never contacts an application server.
+Use Linux x86-64, the [TLS example prerequisites](tls.md#try-both-roles) and a clean Git checkout. Reserve enough CPU, file descriptors, tasks and memory for the workload. Start with the small case. The launcher builds two release applications against the unpacked crate and runs one OpenSSL peer per loopback connection. It uses fresh local test identities. It never contacts an application server.
 
 ```bash
 set -o pipefail
@@ -67,6 +67,8 @@ The driver and both workers use the same Linux `CLOCK_MONOTONIC` in one time nam
 Metrics stay enabled. Workers export at shutdown. The exiting source's reporting cost counts toward the wait for exit. After the window the supervisor returns the measured outcomes to the surviving worker and reconciles counts, expected errors, pause sums and cleanup against its export. Logging stays off in these runs. Run `bash scripts/verify-package.sh --tls` for structured logs and queue pressure.
 
 ## Results from the 0.5.0 candidate
+
+These are historical measurements from the two-package build identified below. Rerun the workload against your application and the embedded 0.6.0 profile before setting a latency target.
 
 With one inbound connection the median of the longest promotion requests fell from **50.236 ms to 1.197 ms**. A kept serving during setup. At 256 inbound connections the p99 of each socket's longest wait fell from **403.276 ms to 135.293 ms**. For those promotions, the per-socket pause p99 was **14.318 ms** and the pooled request p99 was **90.470 ms**.
 

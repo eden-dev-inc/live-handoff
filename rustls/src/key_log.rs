@@ -1,7 +1,7 @@
 use core::fmt::Debug;
 
-#[cfg(all(doc, feature = "std"))]
-use crate::KeyLogFile;
+#[cfg(all(doc, rustls_feature = "std"))]
+use crate::tls::rustls::KeyLogFile;
 
 /// This trait represents the ability to do something useful
 /// with key material, such as logging it to a file for debugging.

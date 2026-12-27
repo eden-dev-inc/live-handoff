@@ -5,16 +5,20 @@ use core::fmt;
 
 use zeroize::Zeroize;
 
-use crate::common_state::{CommonState, Side};
-use crate::conn::ConnectionRandoms;
-use crate::crypto;
-use crate::crypto::cipher::{AeadKey, MessageDecrypter, MessageEncrypter, Tls12AeadAlgorithm};
-use crate::crypto::hash;
-use crate::enums::{AlertDescription, SignatureScheme};
-use crate::error::{Error, InvalidMessage};
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::handshake::{KeyExchangeAlgorithm, KxDecode};
-use crate::suites::{CipherSuiteCommon, PartiallyExtractedSecrets, SupportedCipherSuite};
+use crate::tls::rustls::common_state::{CommonState, Side};
+use crate::tls::rustls::conn::ConnectionRandoms;
+use crate::tls::rustls::crypto;
+use crate::tls::rustls::crypto::cipher::{
+    AeadKey, MessageDecrypter, MessageEncrypter, Tls12AeadAlgorithm,
+};
+use crate::tls::rustls::crypto::hash;
+use crate::tls::rustls::enums::{AlertDescription, SignatureScheme};
+use crate::tls::rustls::error::{Error, InvalidMessage};
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::handshake::{KeyExchangeAlgorithm, KxDecode};
+use crate::tls::rustls::suites::{
+    CipherSuiteCommon, PartiallyExtractedSecrets, SupportedCipherSuite,
+};
 
 /// A TLS 1.2 cipher suite supported by rustls.
 pub struct Tls12CipherSuite {
@@ -124,15 +128,13 @@ impl ConnectionSecrets {
         // slice parameters are non-empty.
         // `label` is guaranteed non-empty because it's assigned from a `&str` above.
         // `seed.as_ref()` is guaranteed non-empty by documentation on the AsRef impl.
-        ret.suite
-            .prf_provider
-            .for_key_exchange(
-                &mut ret.master_secret,
-                kx,
-                peer_pub_key,
-                label.as_bytes(),
-                seed.as_ref(),
-            )?;
+        ret.suite.prf_provider.for_key_exchange(
+            &mut ret.master_secret,
+            kx,
+            peer_pub_key,
+            label.as_bytes(),
+            seed.as_ref(),
+        )?;
 
         Ok(ret)
     }
@@ -147,8 +149,7 @@ impl ConnectionSecrets {
             suite,
             master_secret: [0u8; 48],
         };
-        ret.master_secret
-            .copy_from_slice(master_secret);
+        ret.master_secret.copy_from_slice(master_secret);
         ret
     }
 
@@ -338,13 +339,13 @@ pub(crate) fn decode_kx_params<'a, T: KxDecode<'a>>(
 
 pub(crate) const DOWNGRADE_SENTINEL: [u8; 8] = [0x44, 0x4f, 0x57, 0x4e, 0x47, 0x52, 0x44, 0x01];
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use super::provider::kx_group::X25519;
     use super::*;
-    use crate::common_state::{CommonState, Side};
-    use crate::msgs::handshake::{ServerEcdhParams, ServerKeyExchangeParams};
+    use crate::tls::rustls::common_state::{CommonState, Side};
+    use crate::tls::rustls::msgs::handshake::{ServerEcdhParams, ServerKeyExchangeParams};
 
     #[test]
     fn server_ecdhe_remaining_bytes() {

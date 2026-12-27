@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Verify both packages with isolated single-dependency applications.
+# Exercise a single public dependency from the archive, or from crates.io after release.
 set -euo pipefail
 umask 077
+origin=archive
+if [[ "${1:-}" == --registry ]]; then
+    origin=registry
+    shift
+fi
 # The benchmark accepts workload flags after its selector.
 if [[ "${1:-}" == --tls-latency ]]; then
     scope=tls_latency
@@ -13,18 +18,17 @@ else
         1:--tls) scope=tls ;;
         1:--latency) scope=latency ;;
         1:--telemetry) scope=telemetry ;;
-        *) echo "usage: $0 [--canary|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--registry] [--canary|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
     esac
 fi
 cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 meta=$(cargo metadata --locked --no-deps --format-version=1)
-version_of() {
-    python3 -c 'import json, sys; [version] = [p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == sys.argv[1]]; print(version)' "$1" <<<"$meta"
-}
-version=$(version_of live-handoff)
-fork=live-handoff-rustls-$(version_of live-handoff-rustls)
+version=$(python3 -c 'import json, sys
+[package] = json.load(sys.stdin)["packages"]
+assert package["name"] == "live-handoff"
+print(package["version"])' <<<"$meta")
 target=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
 name=live-handoff-$version
 package=$target/package/$name.crate
@@ -54,13 +58,11 @@ if [[ "$scope" == full || "$scope" == tls ]]; then
     rustdoc --edition 2024 --test docs/tls.md \
         --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
 fi
-# Cargo stages both workspace packages before their first registry release.
-cargo package --workspace --locked
-archive=$target/package/$fork.crate
-sha256sum "$package" "$archive"
-stat -c '%s bytes' "$package" "$archive"
+cargo package --locked
+sha256sum "$package"
+stat -c '%s bytes' "$package"
 
-python3 - "$package" "$stage" "$name" "$revision" "$archive" "$fork" <<'PY'
+python3 - "$package" "$stage" "$name" "$revision" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -68,36 +70,7 @@ import sys
 import tarfile
 import tomllib
 
-archive, stage, name, revision, tls_archive, fork = sys.argv[1:]
-with tarfile.open(tls_archive) as crate:
-    members = crate.getmembers()
-    files = {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "CHANGELOG.md",
-             "LICENSE", "LICENSE-ISC", "LICENSE-APACHE", "LICENSE-MIT", "build.rs"}
-    files.update(str(p.relative_to("rustls")) for p in pathlib.Path("rustls/src").rglob("*.rs"))
-    if revision:
-        files.add(".cargo_vcs_info.json")
-    if sorted(m.name for m in members) != sorted(f"{fork}/{f}" for f in files) or not all(m.isfile() for m in members):
-        raise SystemExit("Unexpected TLS package contents")
-    crate.extractall(stage, filter="data")
-tls = pathlib.Path(stage) / fork
-if revision:
-    vcs = json.loads((tls / ".cargo_vcs_info.json").read_text())
-    if vcs["git"]["sha1"] != revision or vcs["git"].get("dirty") or vcs["path_in_vcs"] != "rustls":
-        raise SystemExit("TLS package does not match the reviewed commit")
-for path in files - {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json"}:
-    if (tls / path).read_bytes() != (pathlib.Path("rustls") / path).read_bytes():
-        raise SystemExit(f"Unexpected TLS package content in {path}")
-digest = hashlib.sha256()
-for path in sorted(f for f in files if f.startswith("src/")) + ["build.rs"]:
-    checksum = hashlib.sha256((tls / path).read_bytes()).hexdigest()
-    digest.update(f"{checksum}  {path}\n".encode())
-if f"# {digest.hexdigest()}" not in (tls / "README.md").read_text().splitlines():
-    raise SystemExit("TLS source digest differs from the published comparison")
-fork_manifest = tomllib.loads((tls / "Cargo.toml").read_text())
-fork_pkg = fork_manifest["package"]
-if (fork_pkg["name"] != "live-handoff-rustls" or fork_pkg["license"] != "Apache-2.0 OR ISC OR MIT"
-        or fork != f"live-handoff-rustls-{fork_pkg['version']}"):
-    raise SystemExit("Unexpected TLS package identity")
+archive, stage, name, revision = sys.argv[1:]
 expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
@@ -120,6 +93,15 @@ expected = {
     "verification/tls/Spec.lean", "verification/tls/Proof.lean",
     "verification/tls/request.json", "verification/tls/sources.json",
 }
+expected.update({
+    "rustls/README.md", "rustls/CHANGELOG.md", "rustls/LICENSE", "rustls/LICENSE-ISC", "rustls/LICENSE-APACHE",
+    "rustls/LICENSE-MIT", "rustls/build.rs",
+    "verification/confirmation/README.md", "verification/confirmation/verify.py",
+    "verification/confirmation/request.json", "verification/confirmation/sources.json",
+    "verification/confirmation/Proof.lean", "verification/confirmation/Spec.lean",
+})
+sources = sorted(p.as_posix() for p in pathlib.Path("rustls/src").rglob("*.rs"))
+expected.update(sources)
 if revision:
     expected.add(".cargo_vcs_info.json")
 with tarfile.open(archive) as crate:
@@ -142,6 +124,17 @@ manifest = tomllib.loads((src / "Cargo.toml").read_text())
 pkg = manifest["package"]
 if pkg["name"] != "live-handoff" or pkg["repository"] != "https://github.com/eden-dev-inc/live-handoff":
     raise SystemExit("Unexpected public package identity")
+if pkg["build"] != "rustls/build.rs":
+    raise SystemExit("Unexpected TLS profile build script")
+digest = hashlib.sha256()
+for path in sources + ["rustls/build.rs"]:
+    checksum = hashlib.sha256((src / path).read_bytes()).hexdigest()
+    digest.update(f"{checksum}  {path.removeprefix('rustls/')}\n".encode())
+if f"# {digest.hexdigest()}" not in (src / "rustls/README.md").read_text().splitlines():
+    raise SystemExit("Embedded source differs from the documented comparison")
+locked = tomllib.loads((src / "Cargo.lock").read_text())["package"]
+if any(p["name"].startswith("live-handoff-") or p["name"] == "rustls" for p in locked):
+    raise SystemExit("Unexpected separate TLS package in the distributed lockfile")
 version = pkg["version"]
 notes = (src / "CHANGELOG.md").read_text().splitlines()
 latest = next((line for line in notes if line.startswith("### ")), None)
@@ -160,7 +153,7 @@ for required in (
 ):
     if required not in readme:
         raise SystemExit(f"Missing release reference in README.md: {required}")
-# Registry examples target the published version. Source guides use this candidate.
+# Registry examples use the manifest version, including optional TLS.
 for guide, feature in (
     ("README.md", None), ("docs/cache.md", "shardmap"),
     ("docs/telemetry.md", "telemetry"), ("docs/logging.md", "logging"),
@@ -170,29 +163,30 @@ for guide, feature in (
     declarations = [line for line in lines if line.startswith("live-handoff = ")]
     if guide == "docs/provenance.md":
         archive_dep = tomllib.loads(declarations.pop())["live-handoff"]
+        checkout_dep = tomllib.loads(declarations.pop())["live-handoff"]
+        if checkout_dep != {"path": "../live-handoff", "version": "=" + version}:
+            raise SystemExit("Wrong source installation example")
         if archive_dep != {"path": f"../{name}", "version": "=" + version, "features": ["tls"]}:
-            raise SystemExit("Wrong candidate archive example")
+            raise SystemExit("Wrong local archive example")
     if len(declarations) != 1:
         raise SystemExit(f"Expected one Live Handoff dependency in {guide}")
     dependency = tomllib.loads(declarations[0])["live-handoff"]
-    wanted = {"version": "=0.4.4"}
-    if guide in {"docs/provenance.md", "docs/tls.md"}:
-        wanted = {"version": "=" + version, "path": "../live-handoff"}
+    wanted = {"version": "=" + version}
     if feature:
         wanted["features"] = [feature]
     if dependency != wanted:
         raise SystemExit(f"Unexpected dependency in {guide}, expected {wanted}")
-if manifest["package"]["license"] != "Apache-2.0" or set(manifest["dependencies"]) != {"rustix", "rustls", "shardmap", "fast-telemetry", "eden_logger"}:
+tls_deps = ["aws-lc-rs", "pki-types", "subtle", "webpki", "zeroize"]
+if pkg["license"] != "Apache-2.0" or set(manifest["dependencies"]) != {
+    "rustix", "shardmap", "fast-telemetry", "eden_logger", *tls_deps,
+}:
     raise SystemExit("Unexpected package license or dependency")
 if manifest["features"] != {
-    "default": [], "tls": ["dep:rustls"], "shardmap": ["dep:shardmap"], "telemetry": ["dep:fast-telemetry"],
+    "default": [], "tls": [*(f"dep:{dep}" for dep in tls_deps), "rustix/event", "rustix/process"],
+    "shardmap": ["dep:shardmap"], "telemetry": ["dep:fast-telemetry"],
     "logging": ["telemetry", "dep:eden_logger"],
-}:
+} or not all(manifest["dependencies"][d]["optional"] for d in tls_deps):
     raise SystemExit("Unexpected feature contract")
-dep = manifest["dependencies"]["rustls"]
-if dep != {"package": fork_pkg["name"], "version": "=" + fork_pkg["version"],
-           "features": ["native-handoff"], "optional": True, "default-features": False}:
-    raise SystemExit("Unexpected TLS dependency or features")
 dep = manifest["dependencies"]["shardmap"]
 if not dep["optional"] or dep["default-features"] or dep["version"] != "=0.12.1" or set(dep["features"]) != {"codec", "succession"}:
     raise SystemExit("Unexpected ShardMap profile")
@@ -208,19 +202,40 @@ for dep in manifest["dependencies"].values():
 print(len(entries), "verified package files")
 PY
 
-# Check that the distributed verifier can match the separately packaged fork.
-python3 -IB "$stage/$name/verification/tls/verify.py" --fork "$stage/$fork" --check-source
+for proof in confirmation tls; do
+    python3 -IB "$stage/$name/verification/$proof/verify.py" --check-source
+done
 
-# Only the application and the exact unpacked releases may come from disk.
+dependency="version = \"=$version\""
+if [[ "$origin" == archive ]]; then
+    dependency+=", path = \"../$name\""
+fi
+lock_consumer() {
+    if [[ "$origin" == registry ]]; then
+        cargo generate-lockfile
+        cargo fetch --locked --quiet
+    else
+        cargo generate-lockfile --offline
+    fi
+}
+
+# A release check also matches Cargo's registry checksum against the local archive.
 verify_consumer() {
     local flags=()
     if [[ -n "${2:-}" ]]; then flags=(--features "$2"); fi
     cargo metadata --locked --offline --format-version 1 "${flags[@]}" >resolved.json
-    python3 - "$name" "$1" "${2:-plain}" "$fork" <<'PY'
-import json, pathlib, sys
+    python3 - "$name" "$1" "${2:-plain}" "$origin" "$package" <<'PY'
+import hashlib, json, pathlib, sys, tomllib
 data = json.loads(pathlib.Path("resolved.json").read_text())
 app = pathlib.Path.cwd()
-expected = {app, app.parent / sys.argv[1]}
+expected = {app}
+if sys.argv[4] == "archive":
+    expected.add(app.parent / sys.argv[1])
+else:
+    lock = tomllib.loads((app / "Cargo.lock").read_text())
+    [resolved] = [p for p in lock["package"] if p["name"] == "live-handoff"]
+    if resolved["checksum"] != hashlib.sha256(pathlib.Path(sys.argv[5]).read_bytes()).hexdigest():
+        raise SystemExit("Published package differs from the local archive")
 local = set()
 tls = []
 cache = []
@@ -236,18 +251,16 @@ for package in data["packages"]:
         telemetry.append((package["name"], package["version"], set(nodes[package["id"]]["features"])))
     if package["name"] in {"eden_logger", "eden_logger_macros"}:
         logger.append((package["name"], package["version"], set(nodes[package["id"]]["features"])))
-    if package["name"] in {"live-handoff-rustls", "rustls", "aws-lc-rs"}:
+    if package["name"] == "rustls" or package["name"].startswith("live-handoff-"):
+        raise SystemExit("A second TLS package was resolved")
+    if package["name"] in {"aws-lc-rs", "rustls-webpki", "rustls-pki-types"}:
         tls.append(package["name"])
-        if package["name"] == "live-handoff-rustls":
-            if set(nodes[package["id"]]["features"]) != {"native-handoff", "aws-lc-rs", "aws_lc_rs", "std"}:
-                raise SystemExit("Unexpected TLS provider or features")
     if package["name"] == "shardmap":
         cache.append((package["version"], set(nodes[package["id"]]["features"])))
 features = set(sys.argv[3].split(","))
 if "tls" in features:
-    expected.add(app.parent / sys.argv[4])
-    if sorted(tls) != ["aws-lc-rs", "live-handoff-rustls"]:
-        raise SystemExit(f"Expected only the packaged TLS fork and provider, got {tls}")
+    if sorted(tls) != ["aws-lc-rs", "rustls-pki-types", "rustls-webpki"]:
+        raise SystemExit(f"Expected only the embedded TLS provider and PKI dependencies, got {tls}")
 elif tls:
     raise SystemExit("TLS pulled in without opt-in")
 if local != expected:
@@ -274,7 +287,7 @@ PY
 }
 
 # Generate applications outside the producer's workspace. Each declares just
-# the one unpacked crate. Separate targets prevent reuse of the first binary.
+# one dependency. Separate targets prevent reuse of the first binary.
 cd "$stage"
 for side in a b; do
     mkdir "$side"
@@ -289,8 +302,6 @@ version = "$app_version"
 edition = "2024"
 rust-version = "1.93"
 [workspace]
-[patch.crates-io]
-live-handoff-rustls = { path = "../$fork" }
 [features]
 telemetry = ["live-handoff/telemetry"]
 logging = ["telemetry", "live-handoff/logging"]
@@ -299,11 +310,11 @@ tls = ["live-handoff/tls"]
 name = "tls"
 required-features = ["tls"]
 [dependencies]
-live-handoff = { path = "../$name", version = "=$version" }
+live-handoff = { $dependency }
 EOF
     (
         cd "$side"
-        cargo generate-lockfile --offline
+        lock_consumer
         verify_consumer tcp
         if [[ "$scope" == full || "$scope" == tls ]]; then
             for profile in plain telemetry logging; do
@@ -330,7 +341,7 @@ name = "tls-load"
 path = "examples/common/tls_load.rs"
 required-features = ["tls", "telemetry"]
 EOF
-                cargo generate-lockfile --offline
+                lock_consumer
                 cargo build --locked --offline --example tls-load --release --features tls,telemetry --target-dir "$stage/tls"
                 cp "$stage/tls/release/examples/tls-load" worker
             )
@@ -464,17 +475,15 @@ version = "$app_version"
 edition = "2024"
 rust-version = "1.93"
 [workspace]
-[patch.crates-io]
-live-handoff-rustls = { path = "../$fork" }
 [features]
 telemetry = ["live-handoff/telemetry"]
 logging = ["telemetry", "live-handoff/logging"]
 [dependencies]
-live-handoff = { path = "../$name", version = "=$version", features = ["shardmap"] }
+live-handoff = { $dependency, features = ["shardmap"] }
 EOF
     (
         cd "$app"
-        cargo generate-lockfile --offline
+        lock_consumer
         verify_consumer cache
         cargo build --locked --offline --release --target-dir target
         cargo tree --locked --offline --depth 1
@@ -511,4 +520,4 @@ for profile in telemetry logging; do
     done
     EDEN_LOG_LEVEL='debug;info;warn;error' python3 -I "$name/scripts/verify-telemetry.py" "$profile"
 done
-echo "Packaged consumer checks passed for $name"
+echo "Consumer checks passed for $name ($origin)"

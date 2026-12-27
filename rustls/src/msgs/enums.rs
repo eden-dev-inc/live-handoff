@@ -1,7 +1,7 @@
 #![allow(clippy::upper_case_acronyms)]
 #![allow(non_camel_case_types)]
-use crate::crypto::{KeyExchangeAlgorithm, hash};
-use crate::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::crypto::{KeyExchangeAlgorithm, hash};
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
 
 enum_builder! {
     /// The `HashAlgorithm` TLS protocol enum.  Values in this enum are taken
@@ -195,7 +195,7 @@ enum_builder! {
     ///
     /// This enum is used for recognizing elliptic curve parameters advertised
     /// by a peer during a TLS handshake. It is **not** a list of curves that
-    /// Rustls supports. See [`crate::crypto::ring::kx_group`] for the list of supported
+    /// Rustls supports. See [`crate::tls::rustls::crypto::ring::kx_group`] for the list of supported
     /// elliptic curve groups.
     #[repr(u16)]
     pub(crate) enum NamedCurve {
@@ -409,7 +409,7 @@ enum_builder! {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 pub(crate) mod tests {
     // These tests are intended to provide coverage and
     // check panic-safety of relatively unused values.

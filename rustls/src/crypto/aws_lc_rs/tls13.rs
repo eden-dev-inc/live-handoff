@@ -3,19 +3,21 @@ use alloc::boxed::Box;
 use aws_lc_rs::hkdf::KeyType;
 use aws_lc_rs::{aead, hkdf, hmac};
 
-use crate::crypto;
-use crate::crypto::cipher::{
+use crate::tls::rustls::crypto;
+use crate::tls::rustls::crypto::cipher::{
     AeadKey, InboundOpaqueMessage, Iv, MessageDecrypter, MessageEncrypter, Nonce,
     Tls13AeadAlgorithm, UnsupportedOperationError, make_tls13_aad,
 };
-use crate::crypto::tls13::{Hkdf, HkdfExpander, OkmBlock, OutputLengthError};
-use crate::enums::{CipherSuite, ContentType, ProtocolVersion};
-use crate::error::Error;
-use crate::msgs::message::{
+use crate::tls::rustls::crypto::tls13::{Hkdf, HkdfExpander, OkmBlock, OutputLengthError};
+use crate::tls::rustls::enums::{CipherSuite, ContentType, ProtocolVersion};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::msgs::message::{
     InboundPlainMessage, OutboundOpaqueMessage, OutboundPlainMessage, PrefixedPayload,
 };
-use crate::suites::{CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite};
-use crate::tls13::Tls13CipherSuite;
+use crate::tls::rustls::suites::{
+    CipherSuiteCommon, ConnectionTrafficSecrets, SupportedCipherSuite,
+};
+use crate::tls::rustls::tls13::Tls13CipherSuite;
 
 /// The TLS1.3 ciphersuite TLS_CHACHA20_POLY1305_SHA256
 pub static TLS13_CHACHA20_POLY1305_SHA256: SupportedCipherSuite =
@@ -88,7 +90,10 @@ impl Tls13AeadAlgorithm for Chacha20Poly1305Aead {
     fn encrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageEncrypter> {
         // safety: the caller arranges that `key` is `key_len()` in bytes, so this unwrap is safe.
         Box::new(AeadMessageEncrypter {
-            enc_key: aead::LessSafeKey::new(aead::UnboundKey::new(self.0.0, key.as_ref()).unwrap()),
+            enc_key: aead::LessSafeKey::new(
+                aead::UnboundKey::new(self.0.0, key.as_ref())
+                    .expect("encryption key matches the negotiated algorithm"),
+            ),
             iv,
         })
     }
@@ -96,7 +101,10 @@ impl Tls13AeadAlgorithm for Chacha20Poly1305Aead {
     fn decrypter(&self, key: AeadKey, iv: Iv) -> Box<dyn MessageDecrypter> {
         // safety: the caller arranges that `key` is `key_len()` in bytes, so this unwrap is safe.
         Box::new(AeadMessageDecrypter {
-            dec_key: aead::LessSafeKey::new(aead::UnboundKey::new(self.0.0, key.as_ref()).unwrap()),
+            dec_key: aead::LessSafeKey::new(
+                aead::UnboundKey::new(self.0.0, key.as_ref())
+                    .expect("decryption key matches the negotiated algorithm"),
+            ),
             iv,
         })
     }
@@ -189,7 +197,7 @@ impl AeadAlgorithm {
                 aead::TlsProtocolId::TLS13,
                 key.as_ref(),
             )
-            .unwrap(),
+            .expect("valid TLS 1.3 record sealing key"),
             iv,
         })
     }
@@ -205,7 +213,7 @@ impl AeadAlgorithm {
                 aead::TlsProtocolId::TLS13,
                 key.as_ref(),
             )
-            .unwrap(),
+            .expect("valid TLS 1.3 record opening key"),
             iv,
         })
     }
@@ -407,7 +415,7 @@ impl HkdfExpander for AwsLcHkdfExpander {
         self.prk
             .expand(info, Len(output.len()))
             .and_then(|okm| okm.fill(output))
-            .unwrap();
+            .expect("one hash block fits the expansion limit");
         OkmBlock::new(output)
     }
 

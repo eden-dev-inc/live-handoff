@@ -1,8 +1,8 @@
 use alloc::boxed::Box;
 
 use super::{ActiveKeyExchange, hmac};
-use crate::error::Error;
-use crate::version::TLS12;
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::version::TLS12;
 
 /// Implements [`Prf`] using a [`hmac::Hmac`].
 pub struct PrfUsingHmac<'a>(pub &'a dyn hmac::Hmac);
@@ -85,10 +85,10 @@ pub(crate) fn prf(out: &mut [u8], hmac_key: &dyn hmac::Key, label: &[u8], seed: 
     }
 }
 
-#[cfg(all(test, feature = "aws_lc_rs"))]
+#[cfg(all(rustls_test, rustls_feature = "aws_lc_rs"))]
 mod tests {
-    use crate::crypto::aws_lc_rs::hmac;
-    use crate::crypto::hmac::Hmac;
+    use crate::tls::rustls::crypto::aws_lc_rs::hmac;
+    use crate::tls::rustls::crypto::hmac::Hmac;
 
     // Below known answer tests come from https://mailarchive.ietf.org/arch/msg/tls/fzVCzk-z3FShgGJ6DOXqM1ydxms/
 
@@ -147,12 +147,12 @@ mod tests {
     }
 }
 
-#[cfg(all(bench, feature = "aws_lc_rs"))]
+#[cfg(all(bench, rustls_feature = "aws_lc_rs"))]
 mod benchmarks {
     #[bench]
     fn bench_sha256(b: &mut test::Bencher) {
-        use crate::crypto::aws_lc_rs::hmac;
-        use crate::crypto::hmac::Hmac;
+        use crate::tls::rustls::crypto::aws_lc_rs::hmac;
+        use crate::tls::rustls::crypto::hmac::Hmac;
 
         let label = &b"extended master secret"[..];
         let seed = [0u8; 32];

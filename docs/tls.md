@@ -9,16 +9,16 @@ Use this path when your service terminates a mutually authenticated TLS 1.3 conn
 | A service connecting to a TLS upstream | Use `tls::client::Client` and bind the upstream server identity as well. |
 | An existing session started through another TLS stack, an unsupported profile or an untrusted replacement | [Drain or recycle](policies.md) and start a fresh handshake on the new build. |
 
-## Install from the checkout
+## Enable TLS
 
-The `0.5.0` source candidate has an optional `tls` feature. The published 0.4.4 release predates it. Put this repository next to your application and add one dependency.
+One dependency supplies the host API, the TLS implementation and the worker protocol.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.5.0", path = "../live-handoff", features = ["tls"] }
+live-handoff = { version = "=0.6.0", features = ["tls"] }
 ```
 
-Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The versioned dependency in the root manifest resolves the [library fork](../rustls/README.md) under `rustls/`. A separate dependency on upstream rustls creates a distinct set of types. No application-wide patch is needed for the checkout.
+Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The [fork](../rustls/README.md) compiles as a module in this crate. When migrating from a two-package build, remove the separate dependency and any Cargo patch. Import the configuration through this module in both workers, then rebuild and qualify the pair before deploying. Types from a separately compiled rustls have a different identity. See [local installation](provenance.md#install-from-source) to try a checkout or a verified archive.
 
 ## Try both roles
 

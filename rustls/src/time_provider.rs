@@ -18,11 +18,11 @@ pub trait TimeProvider: Debug + Send + Sync {
 }
 
 #[derive(Debug)]
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 /// Default `TimeProvider` implementation that uses `std`
 pub struct DefaultTimeProvider;
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl TimeProvider for DefaultTimeProvider {
     fn current_time(&self) -> Option<UnixTime> {
         Some(UnixTime::now())

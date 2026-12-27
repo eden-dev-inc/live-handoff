@@ -4,9 +4,11 @@ use alloc::vec::Vec;
 use aws_lc_rs::kem;
 
 use super::INVALID_KEY_SHARE;
-use crate::crypto::{ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup};
-use crate::ffdhe_groups::FfdheGroup;
-use crate::{Error, NamedGroup, ProtocolVersion};
+use crate::tls::rustls::crypto::{
+    ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup,
+};
+use crate::tls::rustls::ffdhe_groups::FfdheGroup;
+use crate::tls::rustls::{Error, NamedGroup, ProtocolVersion};
 
 #[derive(Debug)]
 pub(crate) struct MlKem {
@@ -35,9 +37,8 @@ impl SupportedKxGroup for MlKem {
         let encaps_key =
             kem::EncapsulationKey::new(self.alg, client_share).map_err(|_| INVALID_KEY_SHARE)?;
 
-        let (ciphertext, shared_secret) = encaps_key
-            .encapsulate()
-            .map_err(|_| INVALID_KEY_SHARE)?;
+        let (ciphertext, shared_secret) =
+            encaps_key.encapsulate().map_err(|_| INVALID_KEY_SHARE)?;
 
         Ok(CompletedKeyExchange {
             group: self.name(),

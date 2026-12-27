@@ -45,14 +45,14 @@ pub(crate) mod handshake;
 pub(crate) mod message;
 pub(crate) mod persist;
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod handshake_test;
 
 pub mod ffdhe_groups;
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod message_test;
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use super::codec::Reader;
     use super::message::{Message, OutboundOpaqueMessage};

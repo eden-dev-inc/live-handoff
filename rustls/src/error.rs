@@ -2,15 +2,15 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 use std::time::SystemTimeError;
 
 use pki_types::{AlgorithmIdentifier, ServerName, UnixTime};
 use webpki::KeyUsage;
 
-use crate::enums::{AlertDescription, ContentType, HandshakeType};
-use crate::msgs::handshake::{EchConfigPayload, KeyExchangeAlgorithm};
-use crate::rand;
+use crate::tls::rustls::enums::{AlertDescription, ContentType, HandshakeType};
+use crate::tls::rustls::msgs::handshake::{EchConfigPayload, KeyExchangeAlgorithm};
+use crate::tls::rustls::rand;
 
 /// rustls reports protocol errors using this type.
 #[non_exhaustive]
@@ -58,7 +58,7 @@ pub enum Error {
     /// This happens if the message was larger than the allowed message size (which should never
     /// happen if the application is using valid record sizes), or if the traffic keys have been
     /// used for as many records as the cipher suite's
-    /// [`confidentiality_limit`][crate::crypto::CipherSuiteCommon::confidentiality_limit] allows.
+    /// [`confidentiality_limit`][crate::tls::rustls::crypto::CipherSuiteCommon::confidentiality_limit] allows.
     EncryptError,
 
     /// The peer doesn't support a protocol version/feature we require.
@@ -104,9 +104,9 @@ pub enum Error {
     /// or too large.
     BadMaxFragmentSize,
 
-    /// Specific failure cases from [`keys_match`] or a [`crate::crypto::signer::SigningKey`] that cannot produce a corresponding public key.
+    /// Specific failure cases from [`keys_match`] or a [`crate::tls::rustls::crypto::signer::SigningKey`] that cannot produce a corresponding public key.
     ///
-    /// [`keys_match`]: crate::crypto::signer::CertifiedKey::keys_match
+    /// [`keys_match`]: crate::tls::rustls::crypto::signer::CertifiedKey::keys_match
     InconsistentKeys(InconsistentKeys),
 
     /// Any other error.
@@ -119,20 +119,20 @@ pub enum Error {
     Other(OtherError),
 }
 
-/// Specific failure cases from [`keys_match`] or a [`crate::crypto::signer::SigningKey`] that cannot produce a corresponding public key.
+/// Specific failure cases from [`keys_match`] or a [`crate::tls::rustls::crypto::signer::SigningKey`] that cannot produce a corresponding public key.
 ///
-/// [`keys_match`]: crate::crypto::signer::CertifiedKey::keys_match
+/// [`keys_match`]: crate::tls::rustls::crypto::signer::CertifiedKey::keys_match
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InconsistentKeys {
     /// The public key returned by the [`SigningKey`] does not match the public key information in the certificate.
     ///
-    /// [`SigningKey`]: crate::crypto::signer::SigningKey
+    /// [`SigningKey`]: crate::tls::rustls::crypto::signer::SigningKey
     KeyMismatch,
 
     /// The [`SigningKey`] cannot produce its corresponding public key.
     ///
-    /// [`SigningKey`]: crate::crypto::signer::SigningKey
+    /// [`SigningKey`]: crate::tls::rustls::crypto::signer::SigningKey
     Unknown,
 }
 
@@ -502,7 +502,7 @@ pub enum CertificateError {
     ///
     /// This maps to [`AlertDescription::BadCertificateStatusResponse`].
     ///
-    /// [`ServerCertVerifier::verify_server_cert()`]: crate::client::danger::ServerCertVerifier::verify_server_cert
+    /// [`ServerCertVerifier::verify_server_cert()`]: crate::tls::rustls::client::danger::ServerCertVerifier::verify_server_cert
     InvalidOcspResponse,
 
     /// The certificate is valid, but the handshake is rejected for other
@@ -667,7 +667,7 @@ impl From<CertificateError> for AlertDescription {
 impl fmt::Display for CertificateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            #[cfg(feature = "std")]
+            #[cfg(rustls_feature = "std")]
             Self::NotValidForNameContext {
                 expected,
                 presented,
@@ -709,8 +709,7 @@ impl fmt::Display for CertificateError {
                  ({} seconds ago)",
                 time.as_secs(),
                 not_after.as_secs(),
-                time.as_secs()
-                    .saturating_sub(not_after.as_secs())
+                time.as_secs().saturating_sub(not_after.as_secs())
             ),
 
             Self::NotValidYetContext { time, not_before } => write!(
@@ -720,9 +719,7 @@ impl fmt::Display for CertificateError {
                  ({} seconds in future)",
                 time.as_secs(),
                 not_before.as_secs(),
-                not_before
-                    .as_secs()
-                    .saturating_sub(time.as_secs())
+                not_before.as_secs().saturating_sub(time.as_secs())
             ),
 
             Self::ExpiredRevocationListContext { time, next_update } => write!(
@@ -733,8 +730,7 @@ impl fmt::Display for CertificateError {
                  ({} seconds ago)",
                 time.as_secs(),
                 next_update.as_secs(),
-                time.as_secs()
-                    .saturating_sub(next_update.as_secs())
+                time.as_secs().saturating_sub(next_update.as_secs())
             ),
 
             Self::InvalidPurposeContext {
@@ -1017,7 +1013,7 @@ impl fmt::Display for Error {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl From<SystemTimeError> for Error {
     #[inline]
     fn from(_: SystemTimeError) -> Self {
@@ -1025,7 +1021,7 @@ impl From<SystemTimeError> for Error {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl core::error::Error for Error {}
 
 impl From<rand::GetRandomFailed> for Error {
@@ -1035,13 +1031,13 @@ impl From<rand::GetRandomFailed> for Error {
 }
 
 mod other_error {
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     use core::error::Error as StdError;
     use core::fmt;
 
     use super::Error;
-    #[cfg(feature = "std")]
-    use crate::sync::Arc;
+    #[cfg(rustls_feature = "std")]
+    use crate::tls::rustls::sync::Arc;
 
     /// Any other error that cannot be expressed by a more specific [`Error`] variant.
     ///
@@ -1050,7 +1046,7 @@ mod other_error {
     ///
     /// Enums holding this type will never compare equal to each other.
     #[derive(Debug, Clone)]
-    pub struct OtherError(#[cfg(feature = "std")] pub Arc<dyn StdError + Send + Sync>);
+    pub struct OtherError(#[cfg(rustls_feature = "std")] pub Arc<dyn StdError + Send + Sync>);
 
     impl PartialEq<Self> for OtherError {
         fn eq(&self, _other: &Self) -> bool {
@@ -1066,18 +1062,18 @@ mod other_error {
 
     impl fmt::Display for OtherError {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            #[cfg(feature = "std")]
+            #[cfg(rustls_feature = "std")]
             {
                 write!(f, "{}", self.0)
             }
-            #[cfg(not(feature = "std"))]
+            #[cfg(not(rustls_feature = "std"))]
             {
                 f.write_str("no further information available")
             }
         }
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     impl StdError for OtherError {
         fn source(&self) -> Option<&(dyn StdError + 'static)> {
             Some(self.0.as_ref())
@@ -1087,7 +1083,7 @@ mod other_error {
 
 pub use other_error::OtherError;
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use core::time::Duration;
     use std::prelude::v1::*;
@@ -1098,8 +1094,8 @@ mod tests {
     use super::{
         CertRevocationListError, Error, InconsistentKeys, InvalidMessage, OtherError, UnixTime,
     };
-    #[cfg(feature = "std")]
-    use crate::sync::Arc;
+    #[cfg(rustls_feature = "std")]
+    use crate::tls::rustls::sync::Arc;
 
     #[test]
     fn certificate_error_equality() {
@@ -1196,27 +1192,21 @@ mod tests {
         );
         assert_eq!(NotValidForName, NotValidForName);
         let context = NotValidForNameContext {
-            expected: ServerName::try_from("example.com")
-                .unwrap()
-                .to_owned(),
+            expected: ServerName::try_from("example.com").unwrap().to_owned(),
             presented: vec!["other.com".into()],
         };
         assert_eq!(context, context);
         assert_ne!(
             context,
             NotValidForNameContext {
-                expected: ServerName::try_from("example.com")
-                    .unwrap()
-                    .to_owned(),
+                expected: ServerName::try_from("example.com").unwrap().to_owned(),
                 presented: vec![]
             }
         );
         assert_ne!(
             context,
             NotValidForNameContext {
-                expected: ServerName::try_from("huh.com")
-                    .unwrap()
-                    .to_owned(),
+                expected: ServerName::try_from("huh.com").unwrap().to_owned(),
                 presented: vec!["other.com".into()],
             }
         );
@@ -1227,7 +1217,7 @@ mod tests {
         );
         assert_eq!(InvalidOcspResponse, InvalidOcspResponse);
         let other = Other(OtherError(
-            #[cfg(feature = "std")]
+            #[cfg(rustls_feature = "std")]
             Arc::from(Box::from("")),
         ));
         assert_ne!(other, other);
@@ -1275,7 +1265,7 @@ mod tests {
         assert_eq!(UnsupportedIndirectCrl, UnsupportedIndirectCrl);
         assert_eq!(UnsupportedRevocationReason, UnsupportedRevocationReason);
         let other = Other(OtherError(
-            #[cfg(feature = "std")]
+            #[cfg(rustls_feature = "std")]
             Arc::from(Box::from("")),
         ));
         assert_ne!(other, other);
@@ -1283,7 +1273,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     fn other_error_equality() {
         let other_error = OtherError(Arc::from(Box::from("")));
         assert_ne!(other_error, other_error);
@@ -1293,7 +1283,7 @@ mod tests {
 
     #[test]
     fn smoke() {
-        use crate::enums::{AlertDescription, ContentType, HandshakeType};
+        use crate::tls::rustls::enums::{AlertDescription, ContentType, HandshakeType};
 
         let all = vec![
             Error::InappropriateMessage {
@@ -1312,23 +1302,17 @@ mod tests {
             Error::AlertReceived(AlertDescription::ExportRestriction),
             super::CertificateError::Expired.into(),
             super::CertificateError::NotValidForNameContext {
-                expected: ServerName::try_from("example.com")
-                    .unwrap()
-                    .to_owned(),
+                expected: ServerName::try_from("example.com").unwrap().to_owned(),
                 presented: vec![],
             }
             .into(),
             super::CertificateError::NotValidForNameContext {
-                expected: ServerName::try_from("example.com")
-                    .unwrap()
-                    .to_owned(),
+                expected: ServerName::try_from("example.com").unwrap().to_owned(),
                 presented: vec!["DnsName(\"hello.com\")".into()],
             }
             .into(),
             super::CertificateError::NotValidForNameContext {
-                expected: ServerName::try_from("example.com")
-                    .unwrap()
-                    .to_owned(),
+                expected: ServerName::try_from("example.com").unwrap().to_owned(),
                 presented: vec![
                     "DnsName(\"hello.com\")".into(),
                     "DnsName(\"goodbye.com\")".into(),
@@ -1362,7 +1346,7 @@ mod tests {
             Error::InconsistentKeys(InconsistentKeys::Unknown),
             Error::InvalidCertRevocationList(CertRevocationListError::BadSignature),
             Error::Other(OtherError(
-                #[cfg(feature = "std")]
+                #[cfg(rustls_feature = "std")]
                 Arc::from(Box::from("")),
             )),
         ];
@@ -1380,7 +1364,7 @@ mod tests {
         assert_eq!(err, Error::FailedToGetRandomBytes);
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     #[test]
     fn time_error_mapping() {
         use std::time::SystemTime;

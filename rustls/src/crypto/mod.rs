@@ -5,30 +5,30 @@ use core::fmt::Debug;
 use pki_types::PrivateKeyDer;
 use zeroize::Zeroize;
 
-#[cfg(all(doc, feature = "tls12"))]
-use crate::Tls12CipherSuite;
-use crate::enums::CipherSuite;
-use crate::msgs::ffdhe_groups::FfdheGroup;
-use crate::sign::SigningKey;
-use crate::sync::Arc;
-pub use crate::webpki::{
+#[cfg(all(doc, rustls_feature = "tls12"))]
+use crate::tls::rustls::Tls12CipherSuite;
+use crate::tls::rustls::enums::CipherSuite;
+use crate::tls::rustls::msgs::ffdhe_groups::FfdheGroup;
+use crate::tls::rustls::sign::SigningKey;
+use crate::tls::rustls::sync::Arc;
+pub use crate::tls::rustls::webpki::{
     WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
     verify_tls13_signature_with_raw_key,
 };
 #[cfg(doc)]
-use crate::{
+use crate::tls::rustls::{
     ClientConfig, ConfigBuilder, ServerConfig, Tls13CipherSuite, client, crypto, server, sign,
 };
-use crate::{
+use crate::tls::rustls::{
     Error, NamedGroup, ProtocolVersion, SupportedCipherSuite, SupportedProtocolVersion, quic,
 };
 
 /// *ring* based CryptoProvider.
-#[cfg(feature = "ring")]
+#[cfg(rustls_feature = "ring")]
 pub mod ring;
 
 /// aws-lc-rs-based CryptoProvider.
-#[cfg(feature = "aws_lc_rs")]
+#[cfg(rustls_feature = "aws_lc_rs")]
 pub mod aws_lc_rs;
 
 /// TLS message encryption/decryption interfaces.
@@ -40,7 +40,7 @@ pub mod hash;
 /// HMAC interfaces.
 pub mod hmac;
 
-#[cfg(feature = "tls12")]
+#[cfg(rustls_feature = "tls12")]
 /// Cryptography specific to TLS1.2.
 pub mod tls12;
 
@@ -54,44 +54,22 @@ pub mod hpke;
 // avoid having two import paths to the same types.
 pub(crate) mod signer;
 
-pub use crate::msgs::handshake::KeyExchangeAlgorithm;
-pub use crate::rand::GetRandomFailed;
-pub use crate::suites::CipherSuiteCommon;
+pub use crate::tls::rustls::msgs::handshake::KeyExchangeAlgorithm;
+pub use crate::tls::rustls::rand::GetRandomFailed;
+pub use crate::tls::rustls::suites::CipherSuiteCommon;
 
 /// Controls core cryptography used by rustls.
 ///
-/// This crate comes with two built-in options, provided as
-/// `CryptoProvider` structures:
+/// Live Handoff builds the [AWS-LC provider](crypto::aws_lc_rs::default_provider).
+/// Use [`crate::tls::provider`] to select the handoff profile.
 ///
-/// - [`crypto::aws_lc_rs::default_provider`]: (behind the `aws_lc_rs` crate feature,
-///   which is enabled by default).  This provider uses the [aws-lc-rs](https://github.com/aws/aws-lc-rs)
-///   crate.  The `fips` crate feature makes this option use FIPS140-3-approved cryptography.
-/// - [`crypto::ring::default_provider`]: (behind the `ring` crate feature, which
-///   is optional).  This provider uses the [*ring*](https://github.com/briansmith/ring)
-///   crate.
+/// # Using the default provider
 ///
-/// This structure provides defaults. Everything in it can be overridden at
-/// runtime by replacing field values as needed.
-///
-/// # Using the per-process default `CryptoProvider`
-///
-/// There is the concept of an implicit default provider, configured at run-time once in
-/// a given process.
-///
-/// It is used for functions like [`ClientConfig::builder()`] and [`ServerConfig::builder()`].
-///
-/// The intention is that an application can specify the [`CryptoProvider`] they wish to use
-/// once, and have that apply to the variety of places where their application does TLS
-/// (which may be wrapped inside other libraries).
-/// They should do this by calling [`CryptoProvider::install_default()`] early on.
-///
-/// To achieve this goal:
-///
-/// - _libraries_ should use [`ClientConfig::builder()`]/[`ServerConfig::builder()`]
-///   or otherwise rely on the [`CryptoProvider::get_default()`] provider.
-/// - _applications_ should call [`CryptoProvider::install_default()`] early
-///   in their `fn main()`. If _applications_ uses a custom provider based on the one built-in,
-///   they can activate the `custom-provider` feature to ensure its usage.
+/// [Installing a default](Self::install_default) affects calls to
+/// [`ClientConfig::builder()`] and [`ServerConfig::builder()`] in this
+/// copy of the embedded library. An application that also links the
+/// standalone rustls crate has a separate default in each library.
+/// Use an explicit profile for enrolled connections.
 ///
 /// # Using a specific `CryptoProvider`
 ///
@@ -106,9 +84,8 @@ pub use crate::suites::CipherSuiteCommon;
 /// - [`client::WebPkiServerVerifier::builder_with_provider()`]
 /// - [`server::WebPkiClientVerifier::builder_with_provider()`]
 ///
-/// If you install a custom provider and want to avoid any accidental use of a built-in provider, the feature
-/// `custom-provider` can be activated to ensure your custom provider is used everywhere
-/// and not a built-in one. This will disable any implicit use of a built-in provider.
+/// The following upstream example illustrates provider customization.
+/// Enrolled connections require the [handoff profile](crate::tls::provider).
 ///
 /// # Making a custom `CryptoProvider`
 ///
@@ -125,9 +102,9 @@ pub use crate::suites::CipherSuiteCommon;
 /// API (with [`ConfigBuilder::with_single_cert`], etc.), it might look like this:
 ///
 /// ```
-/// # #[cfg(feature = "aws_lc_rs")] {
+/// use live_handoff::tls::rustls;
 /// # use std::sync::Arc;
-/// # mod fictious_hsm_api { pub fn load_private_key(key_der: pki_types::PrivateKeyDer<'static>) -> ! { unreachable!(); } }
+/// # mod fictious_hsm_api { pub fn load_private_key(key_der: live_handoff::tls::rustls::pki_types::PrivateKeyDer<'static>) -> ! { unreachable!(); } }
 /// use rustls::crypto::aws_lc_rs;
 ///
 /// pub fn provider() -> rustls::crypto::CryptoProvider {
@@ -141,11 +118,10 @@ pub use crate::suites::CipherSuiteCommon;
 /// struct HsmKeyLoader;
 ///
 /// impl rustls::crypto::KeyProvider for HsmKeyLoader {
-///     fn load_private_key(&self, key_der: pki_types::PrivateKeyDer<'static>) -> Result<Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
+///     fn load_private_key(&self, key_der: rustls::pki_types::PrivateKeyDer<'static>) -> Result<Arc<dyn rustls::sign::SigningKey>, rustls::Error> {
 ///          fictious_hsm_api::load_private_key(key_der)
 ///     }
 /// }
-/// # }
 /// ```
 ///
 /// ## References to the individual elements
@@ -153,7 +129,7 @@ pub use crate::suites::CipherSuiteCommon;
 /// The elements are documented separately:
 ///
 /// - **Random** - see [`crypto::SecureRandom::fill()`].
-/// - **Cipher suites** - see [`SupportedCipherSuite`], [`Tls12CipherSuite`], and
+/// - **Cipher suites** - see [`SupportedCipherSuite`] and
 ///   [`Tls13CipherSuite`].
 /// - **Key exchange groups** - see [`crypto::SupportedKxGroup`].
 /// - **Signature verification algorithms** - see [`crypto::WebPkiSupportedAlgorithms`].
@@ -255,7 +231,7 @@ See the documentation of the CryptoProvider type for more information.
             "###);
         // Ignore the error resulting from us losing a race, and accept the outcome.
         let _ = provider.install_default();
-        Self::get_default().unwrap()
+        Self::get_default().expect("a default provider has been installed")
     }
 
     /// Returns a provider named unambiguously by rustls crate features.
@@ -266,9 +242,9 @@ See the documentation of the CryptoProvider type for more information.
     /// with [`CryptoProvider::install_default`].
     fn from_crate_features() -> Option<Self> {
         #[cfg(all(
-            feature = "ring",
-            not(feature = "aws_lc_rs"),
-            not(feature = "custom-provider")
+            rustls_feature = "ring",
+            not(rustls_feature = "aws_lc_rs"),
+            not(rustls_feature = "custom-provider")
         ))]
         #[allow(deprecated)]
         {
@@ -276,9 +252,9 @@ See the documentation of the CryptoProvider type for more information.
         }
 
         #[cfg(all(
-            feature = "aws_lc_rs",
-            not(feature = "ring"),
-            not(feature = "custom-provider")
+            rustls_feature = "aws_lc_rs",
+            not(rustls_feature = "ring"),
+            not(rustls_feature = "custom-provider")
         ))]
         {
             return Some(aws_lc_rs::default_provider());
@@ -320,10 +296,10 @@ See the documentation of the CryptoProvider type for more information.
                 continue;
             };
 
-            if cs.common.suite == CipherSuite::TLS13_AES_128_GCM_SHA256 {
-                if let Some(quic_suite) = cs.quic_suite() {
-                    return Ok(quic_suite);
-                }
+            if cs.common.suite == CipherSuite::TLS13_AES_128_GCM_SHA256
+                && let Some(quic_suite) = cs.quic_suite()
+            {
+                return Ok(quic_suite);
             }
         }
 
@@ -430,7 +406,7 @@ pub trait SupportedKxGroup: Send + Sync + Debug {
     /// provide this function.
     ///
     /// `rustls::ffdhe_groups` contains suitable values to return from this,
-    /// for example [`rustls::ffdhe_groups::FFDHE2048`][crate::ffdhe_groups::FFDHE2048].
+    /// for example [`rustls::ffdhe_groups::FFDHE2048`][crate::tls::rustls::ffdhe_groups::FFDHE2048].
     fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
         #[allow(deprecated)]
         FfdheGroup::from_named_group(self.name())
@@ -613,7 +589,7 @@ pub trait ActiveKeyExchange: Send + Sync {
     /// provide this function.
     ///
     /// `rustls::ffdhe_groups` contains suitable values to return from this,
-    /// for example [`rustls::ffdhe_groups::FFDHE2048`][crate::ffdhe_groups::FFDHE2048].
+    /// for example [`rustls::ffdhe_groups::FFDHE2048`][crate::tls::rustls::ffdhe_groups::FFDHE2048].
     fn ffdhe_group(&self) -> Option<FfdheGroup<'static>> {
         #[allow(deprecated)]
         FfdheGroup::from_named_group(self.group())
@@ -690,13 +666,14 @@ impl From<Vec<u8>> for SharedSecret {
 /// FIPS-approved cryptography, and will not compile if you make
 /// a mistake with cargo features.
 ///
-/// See our [FIPS documentation](crate::manual::_06_fips) for
+/// See our [FIPS documentation](crate::tls::rustls::manual::_06_fips) for
 /// more detail.
 ///
 /// Install this as the process-default provider, like:
 ///
 /// ```rust
-/// # #[cfg(feature = "fips")] {
+/// # use live_handoff::tls::rustls;
+/// # #[cfg(rustls_feature = "fips")] {
 /// rustls::crypto::default_fips_provider().install_default()
 ///     .expect("default provider already set elsewhere");
 /// # }
@@ -705,7 +682,8 @@ impl From<Vec<u8>> for SharedSecret {
 /// You can also use this explicitly, like:
 ///
 /// ```rust
-/// # #[cfg(feature = "fips")] {
+/// # use live_handoff::tls::rustls;
+/// # #[cfg(rustls_feature = "fips")] {
 /// # let root_store = rustls::RootCertStore::empty();
 /// let config = rustls::ClientConfig::builder_with_provider(
 ///         rustls::crypto::default_fips_provider().into()
@@ -716,32 +694,35 @@ impl From<Vec<u8>> for SharedSecret {
 ///     .with_no_client_auth();
 /// # }
 /// ```
-#[cfg(all(feature = "aws_lc_rs", any(feature = "fips", rustls_docsrs)))]
-#[cfg_attr(rustls_docsrs, doc(cfg(feature = "fips")))]
+#[cfg(all(
+    rustls_feature = "aws_lc_rs",
+    any(rustls_feature = "fips", rustls_docsrs)
+))]
+#[cfg_attr(rustls_docsrs, doc(cfg(rustls_feature = "fips")))]
 pub fn default_fips_provider() -> CryptoProvider {
     aws_lc_rs::default_provider()
 }
 
 mod static_default {
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(rustls_feature = "std"))]
     use alloc::boxed::Box;
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     use std::sync::OnceLock;
 
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(rustls_feature = "std"))]
     use once_cell::race::OnceBox;
 
     use super::CryptoProvider;
-    use crate::sync::Arc;
+    use crate::tls::rustls::sync::Arc;
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     pub(crate) fn install_default(
         default_provider: CryptoProvider,
     ) -> Result<(), Arc<CryptoProvider>> {
         PROCESS_DEFAULT_PROVIDER.set(Arc::new(default_provider))
     }
 
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(rustls_feature = "std"))]
     pub(crate) fn install_default(
         default_provider: CryptoProvider,
     ) -> Result<(), Arc<CryptoProvider>> {
@@ -754,13 +735,13 @@ mod static_default {
         PROCESS_DEFAULT_PROVIDER.get()
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     static PROCESS_DEFAULT_PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(rustls_feature = "std"))]
     static PROCESS_DEFAULT_PROVIDER: OnceBox<Arc<CryptoProvider>> = OnceBox::new();
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::vec;
 

@@ -3,20 +3,20 @@ use alloc::vec::Vec;
 use pki_types::{CertificateDer, CertificateRevocationListDer, ServerName, UnixTime};
 use webpki::{CertRevocationList, ExpirationPolicy, RevocationCheckDepth, UnknownStatusPolicy};
 
-use crate::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
-use crate::log::trace;
-use crate::sync::Arc;
-use crate::verify::{
+use crate::tls::rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
+use crate::tls::rustls::log::trace;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::verify::{
     DigitallySignedStruct, HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
 };
-use crate::webpki::verify::{
+use crate::tls::rustls::webpki::verify::{
     ParsedCertificate, verify_server_cert_signed_by_trust_anchor_impl, verify_tls12_signature,
     verify_tls13_signature,
 };
-use crate::webpki::{VerifierBuilderError, parse_crls, verify_server_name};
+use crate::tls::rustls::webpki::{VerifierBuilderError, parse_crls, verify_server_name};
 #[cfg(doc)]
-use crate::{ConfigBuilder, ServerConfig, crypto};
-use crate::{Error, RootCertStore, SignatureScheme};
+use crate::tls::rustls::{ConfigBuilder, ServerConfig, crypto};
+use crate::tls::rustls::{Error, RootCertStore, SignatureScheme};
 
 /// A builder for configuring a `webpki` server certificate verifier.
 ///
@@ -250,7 +250,7 @@ impl ServerCertVerifier for WebPkiServerVerifier {
                 webpki::RevocationOptionsBuilder::new(crl_refs.as_slice())
                     // Note: safe to unwrap here - new is only fallible if no CRLs are provided
                     //       and we verify this above.
-                    .unwrap()
+                    .expect("nonempty certificate revocation list set")
                     .with_depth(self.revocation_check_depth)
                     .with_status_policy(self.unknown_revocation_policy)
                     .with_expiration_policy(self.revocation_expiration_policy)
@@ -300,7 +300,7 @@ impl ServerCertVerifier for WebPkiServerVerifier {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use std::prelude::v1::*;
@@ -310,8 +310,8 @@ mod tests {
     use pki_types::{CertificateDer, CertificateRevocationListDer};
 
     use super::{VerifierBuilderError, WebPkiServerVerifier, provider};
-    use crate::RootCertStore;
-    use crate::sync::Arc;
+    use crate::tls::rustls::RootCertStore;
+    use crate::tls::rustls::sync::Arc;
 
     fn load_crls(crls_der: &[&[u8]]) -> Vec<CertificateRevocationListDer<'static>> {
         crls_der
@@ -329,11 +329,9 @@ mod tests {
 
     fn load_roots(roots_der: &[&[u8]]) -> Arc<RootCertStore> {
         let mut roots = RootCertStore::empty();
-        roots_der.iter().for_each(|der| {
-            roots
-                .add(CertificateDer::from(der.to_vec()))
-                .unwrap()
-        });
+        roots_der
+            .iter()
+            .for_each(|der| roots.add(CertificateDer::from(der.to_vec())).unwrap());
         roots.into()
     }
 

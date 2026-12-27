@@ -4,14 +4,14 @@ use core::fmt;
 
 use zeroize::Zeroize;
 
-use crate::enums::{ContentType, ProtocolVersion};
-use crate::error::Error;
-use crate::msgs::codec;
-pub use crate::msgs::message::{
+use crate::tls::rustls::enums::{ContentType, ProtocolVersion};
+use crate::tls::rustls::error::Error;
+use crate::tls::rustls::msgs::codec;
+pub use crate::tls::rustls::msgs::message::{
     BorrowedPayload, InboundOpaqueMessage, InboundPlainMessage, OutboundChunks,
     OutboundOpaqueMessage, OutboundPlainMessage, PlainMessage, PrefixedPayload,
 };
-use crate::suites::ConnectionTrafficSecrets;
+use crate::tls::rustls::suites::ConnectionTrafficSecrets;
 
 /// Factory trait for building `MessageEncrypter` and `MessageDecrypter` for a TLS1.3 cipher suite.
 pub trait Tls13AeadAlgorithm: Send + Sync {
@@ -102,7 +102,7 @@ impl fmt::Display for UnsupportedOperationError {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(rustls_feature = "std")]
 impl core::error::Error for UnsupportedOperationError {}
 
 /// How a TLS1.2 `key_block` is partitioned.
@@ -177,13 +177,13 @@ pub struct Iv([u8; NONCE_LEN]);
 
 impl Iv {
     /// Create a new `Iv` from a byte array, of precisely `NONCE_LEN` bytes.
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub fn new(value: [u8; NONCE_LEN]) -> Self {
         Self(value)
     }
 
     /// Create a new `Iv` from a byte slice, of precisely `NONCE_LEN` bytes.
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub fn copy(value: &[u8]) -> Self {
         debug_assert_eq!(value.len(), NONCE_LEN);
         let mut iv = Self::new(Default::default());
@@ -232,11 +232,9 @@ impl Nonce {
     /// Creates a unique nonce based on the `iv` and sequence number `seq`.
     #[inline]
     fn new_from_seq(iv: &Iv, mut seq: [u8; NONCE_LEN]) -> Self {
-        seq.iter_mut()
-            .zip(iv.0.iter())
-            .for_each(|(s, iv)| {
-                *s ^= *iv;
-            });
+        seq.iter_mut().zip(iv.0.iter()).for_each(|(s, iv)| {
+            *s ^= *iv;
+        });
 
         Self(seq)
     }
@@ -291,7 +289,7 @@ pub struct AeadKey {
 }
 
 impl AeadKey {
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub(crate) fn new(buf: &[u8]) -> Self {
         debug_assert!(buf.len() <= Self::MAX_LEN);
         let mut key = Self::from([0u8; Self::MAX_LEN]);

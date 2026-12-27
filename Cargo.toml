@@ -1,6 +1,7 @@
 [package]
 name = "live-handoff"
-version = "0.5.0"
+version = "0.6.0"
+build = "rustls/build.rs"
 edition = "2024"
 rust-version = "1.93"
 description = "A/B deployments and in-place upgrades for Linux TCP services with optional TLS and retained caches"
@@ -10,22 +11,29 @@ readme = "README.md"
 keywords = ["tcp", "linux", "handoff", "upgrade", "canary"]
 categories = ["network-programming", "os::linux-apis"]
 include = [
-    "Cargo.toml", "Cargo.lock", "LICENSE", "/README.md", "CHANGELOG.md",
-    "CONTRIBUTING.md", "SECURITY.md", "docs/**", "src/**", "examples/**",
+    "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md", "/CHANGELOG.md",
+    "/CONTRIBUTING.md", "/SECURITY.md", "docs/**", "src/**", "examples/**",
     "tests/**", "scripts/verify-package.sh", "scripts/measure-tls.py", "scripts/verify-tls.py", "scripts/verify-telemetry.py",
+    "rustls/src/**", "rustls/build.rs", "rustls/LICENSE*", "rustls/README.md", "rustls/CHANGELOG.md",
+    "verification/confirmation/README.md", "verification/confirmation/verify.py",
+    "verification/confirmation/*.lean", "verification/confirmation/*.json",
     "verification/anneal.py", "verification/tls/README.md", "verification/tls/verify.py",
     "verification/tls/Spec.lean", "verification/tls/Proof.lean",
     "verification/tls/request.json", "verification/tls/sources.json",
 ]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [workspace]
-members = ["rustls"]
-default-members = ["."]
 resolver = "3"
 
 [features]
 default = []
-tls = ["dep:rustls"]
+tls = [
+    "dep:aws-lc-rs", "dep:pki-types", "dep:subtle", "dep:webpki", "dep:zeroize",
+    "rustix/event", "rustix/process",
+]
 shardmap = ["dep:shardmap"]
 telemetry = ["dep:fast-telemetry"]
 logging = ["telemetry", "dep:eden_logger"]
@@ -44,7 +52,13 @@ name = "cache"
 required-features = ["shardmap"]
 
 [dependencies]
-rustls = { package = "live-handoff-rustls", path = "rustls", version = "=0.1.3", optional = true, default-features = false, features = ["native-handoff"] }
+# The built-in TLS profile uses only the AWS-LC provider and the std backend.
+aws-lc-rs = { version = "1.18", optional = true, default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+pki-types = { package = "rustls-pki-types", version = "1.12", optional = true, features = ["alloc", "std"] }
+subtle = { version = "2.5.0", optional = true, default-features = false }
+webpki = { package = "rustls-webpki", version = "0.103.14", optional = true, default-features = false, features = ["alloc", "std", "aws-lc-rs"] }
+zeroize = { version = "1.8", optional = true }
+
 eden_logger = { version = "=0.1.2", optional = true, default-features = false, features = ["sink"] }
 fast-telemetry = { version = "=0.11.0", optional = true, default-features = false, features = ["macros", "runtime"] }
 rustix = { version = "1.1.6", features = ["net"] }

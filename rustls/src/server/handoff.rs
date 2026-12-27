@@ -17,16 +17,16 @@ use std::os::unix::net::UnixStream;
 use pki_types::{CertificateDer, DnsName, ServerName};
 
 use super::{NoServerSessionStorage, ServerConfig, ServerConnection, handy};
-use crate::common_state::Protocol;
-use crate::handoff::buffers::{self, BufferPolicy};
-pub use crate::handoff::{BufferSizes, Error, Grant, Worker};
-use crate::handoff::{Channel, Role, cookie, digest, established, supported};
-use crate::handoff::{Endpoint, Measurements, Observer, Phase, Setup};
-use crate::sync::Arc;
-use crate::{ClientConfig, NoKeyLog, ProtocolVersion, StreamOwned};
+use crate::tls::rustls::common_state::Protocol;
+use crate::tls::rustls::handoff::buffers::{self, BufferPolicy};
+pub use crate::tls::rustls::handoff::{BufferSizes, Error, Grant, Worker};
+use crate::tls::rustls::handoff::{Channel, Role, cookie, digest, established, supported};
+use crate::tls::rustls::handoff::{Endpoint, Measurements, Observer, Phase, Setup};
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::{ClientConfig, NoKeyLog, ProtocolVersion, StreamOwned};
 
 mod state;
-#[cfg(all(test, not(feature = "fips")))]
+#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
 mod test;
 
 // Constructed only after authenticating a continuation of a completed
@@ -34,16 +34,16 @@ mod test;
 pub(super) struct Authenticated(());
 
 /// A failed preparation that retains the original server.
-/// Call [resume](crate::handoff::Refused::resume) to keep serving.
-pub type Refused = crate::handoff::Refused<Server>;
+/// Call [resume](crate::tls::rustls::handoff::Refused::resume) to keep serving.
+pub type Refused = crate::tls::rustls::handoff::Refused<Server>;
 
 /// A staged server awaiting commit or rollback.
-/// Choose [commit](crate::handoff::Prepared::commit) or
-/// [rollback](crate::handoff::Prepared::rollback) exactly once.
-pub type Prepared = crate::handoff::Prepared<Server>;
+/// Choose [commit](crate::tls::rustls::handoff::Prepared::commit) or
+/// [rollback](crate::tls::rustls::handoff::Prepared::rollback) exactly once.
+pub type Prepared = crate::tls::rustls::handoff::Prepared<Server>;
 
 /// A control connection ready for [Server::prepare_with].
-pub type Preflight = crate::handoff::Preflight<Grant>;
+pub type Preflight = crate::tls::rustls::handoff::Preflight<Grant>;
 
 /// The service's explicit TLS and authorization profile.
 #[derive(Clone)]
@@ -105,18 +105,17 @@ impl Profile {
         authentication: ServerConfig,
         grant: Grant,
     ) -> Result<Preflight, Error> {
-        self.measurements
-            .setup(Setup::Preflight, || {
-                grant.remaining()?;
-                if grant.policy != self.policy
-                    || grant.socket_cookie == 0
-                    || grant.client_sha256 == [0; 32]
-                {
-                    return Err(Error::Unauthorized);
-                }
-                let channel = Channel::source(control, authentication, &grant, Role::Server)?;
-                Ok(Preflight { grant, channel })
-            })
+        self.measurements.setup(Setup::Preflight, || {
+            grant.remaining()?;
+            if grant.policy != self.policy
+                || grant.socket_cookie == 0
+                || grant.client_sha256 == [0; 32]
+            {
+                return Err(Error::Unauthorized);
+            }
+            let channel = Channel::source(control, authentication, &grant, Role::Server)?;
+            Ok(Preflight { grant, channel })
+        })
     }
 
     /// Opt into bounded TLS queues. Both workers must set identical limits.
@@ -145,12 +144,8 @@ pub(crate) fn restrict(config: &mut ServerConfig) -> Result<(), Error> {
     if !config.supports_version(ProtocolVersion::TLSv1_3, Protocol::Tcp)
         || !config.verifier.offer_client_auth()
         || !config.verifier.client_auth_mandatory()
-        || config
-            .verifier
-            .requires_raw_public_keys()
-        || config
-            .cert_resolver
-            .only_raw_public_keys()
+        || config.verifier.requires_raw_public_keys()
+        || config.cert_resolver.only_raw_public_keys()
         || config.max_early_data_size != 0
         || config.enable_secret_extraction
         || config.send_half_rtt_data
@@ -217,10 +212,7 @@ impl Server {
 
     /// Finish the pending handshake or process one round of I/O on this socket.
     pub fn complete_io(&mut self) -> io::Result<(usize, usize)> {
-        let result = self
-            .stream
-            .conn
-            .complete_io(&mut self.stream.sock)?;
+        let result = self.stream.conn.complete_io(&mut self.stream.sock)?;
         self.check_negotiation()?;
         Ok(result)
     }
@@ -357,9 +349,7 @@ impl Server {
             .connection()
             .peer_certificates()
             .ok_or(Error::Unauthorized)?;
-        let (leaf, intermediates) = chain
-            .split_first()
-            .ok_or(Error::Unauthorized)?;
+        let (leaf, intermediates) = chain.split_first().ok_or(Error::Unauthorized)?;
         if digest(leaf.as_ref()) != grant.client_sha256 {
             return Err(Error::Unauthorized);
         }
@@ -368,9 +358,7 @@ impl Server {
             .verify_client_cert(
                 leaf,
                 intermediates,
-                config
-                    .current_time()
-                    .map_err(|_| Error::Unauthorized)?,
+                config.current_time().map_err(|_| Error::Unauthorized)?,
             )
             .map_err(|_| Error::Unauthorized)?;
         if !authorize(chain) {

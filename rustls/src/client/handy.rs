@@ -1,9 +1,9 @@
 use pki_types::ServerName;
 
-use crate::enums::SignatureScheme;
-use crate::msgs::persist;
-use crate::sync::Arc;
-use crate::{NamedGroup, client, sign};
+use crate::tls::rustls::enums::SignatureScheme;
+use crate::tls::rustls::msgs::persist;
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::{NamedGroup, client, sign};
 
 /// An implementer of `ClientSessionStore` which does nothing.
 #[derive(Debug)]
@@ -31,16 +31,16 @@ impl client::ClientSessionStore for NoClientSessionStorage {
     }
 }
 
-#[cfg(any(feature = "std", feature = "hashbrown"))]
+#[cfg(any(rustls_feature = "std", rustls_feature = "hashbrown"))]
 mod cache {
     use alloc::collections::VecDeque;
     use core::fmt;
 
     use pki_types::ServerName;
 
-    use crate::lock::Mutex;
-    use crate::msgs::persist;
-    use crate::{NamedGroup, limited_cache};
+    use crate::tls::rustls::lock::Mutex;
+    use crate::tls::rustls::msgs::persist;
+    use crate::tls::rustls::{NamedGroup, limited_cache};
 
     const MAX_TLS13_TICKETS_PER_SERVER: usize = 8;
 
@@ -48,7 +48,7 @@ mod cache {
         kx_hint: Option<NamedGroup>,
 
         // Zero or one TLS1.2 sessions.
-        #[cfg(feature = "tls12")]
+        #[cfg(rustls_feature = "tls12")]
         tls12: Option<persist::Tls12ClientSessionValue>,
 
         // Up to MAX_TLS13_TICKETS_PER_SERVER TLS1.3 tickets, oldest first.
@@ -59,7 +59,7 @@ mod cache {
         fn default() -> Self {
             Self {
                 kx_hint: None,
-                #[cfg(feature = "tls12")]
+                #[cfg(rustls_feature = "tls12")]
                 tls12: None,
                 tls13: VecDeque::with_capacity(MAX_TLS13_TICKETS_PER_SERVER),
             }
@@ -85,7 +85,7 @@ mod cache {
         /// For example, `new(100)` remembers up to 13 servers. Any `size`
         /// from 1 to 8 remembers one server, and a `size` of 0 remembers
         /// none.
-        #[cfg(feature = "std")]
+        #[cfg(rustls_feature = "std")]
         pub fn new(size: usize) -> Self {
             // Round up so that any non-zero size holds at least one server.
             let max_servers = size.saturating_add(MAX_TLS13_TICKETS_PER_SERVER - 1)
@@ -105,8 +105,8 @@ mod cache {
         /// For example, `new(100)` remembers up to 13 servers. Any `size`
         /// from 1 to 8 remembers one server, and a `size` of 0 remembers
         /// none.
-        #[cfg(not(feature = "std"))]
-        pub fn new<M: crate::lock::MakeMutex>(size: usize) -> Self {
+        #[cfg(not(rustls_feature = "std"))]
+        pub fn new<M: crate::tls::rustls::lock::MakeMutex>(size: usize) -> Self {
             // Round up so that any non-zero size holds at least one server.
             let max_servers = size.saturating_add(MAX_TLS13_TICKETS_PER_SERVER - 1)
                 / MAX_TLS13_TICKETS_PER_SERVER;
@@ -120,14 +120,14 @@ mod cache {
         fn set_kx_hint(&self, server_name: ServerName<'static>, group: NamedGroup) {
             self.servers
                 .lock()
-                .unwrap()
+                .expect("client session cache lock poisoned")
                 .get_or_insert_default_and_edit(server_name, |data| data.kx_hint = Some(group));
         }
 
         fn kx_hint(&self, server_name: &ServerName<'_>) -> Option<NamedGroup> {
             self.servers
                 .lock()
-                .unwrap()
+                .expect("client session cache lock poisoned")
                 .get(server_name)
                 .and_then(|sd| sd.kx_hint)
         }
@@ -137,7 +137,7 @@ mod cache {
             _server_name: ServerName<'static>,
             _value: persist::Tls12ClientSessionValue,
         ) {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             self.servers
                 .lock()
                 .unwrap()
@@ -150,10 +150,10 @@ mod cache {
             &self,
             _server_name: &ServerName<'_>,
         ) -> Option<persist::Tls12ClientSessionValue> {
-            #[cfg(not(feature = "tls12"))]
+            #[cfg(not(rustls_feature = "tls12"))]
             return None;
 
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             self.servers
                 .lock()
                 .unwrap()
@@ -162,7 +162,7 @@ mod cache {
         }
 
         fn remove_tls12_session(&self, _server_name: &ServerName<'static>) {
-            #[cfg(feature = "tls12")]
+            #[cfg(rustls_feature = "tls12")]
             self.servers
                 .lock()
                 .unwrap()
@@ -177,7 +177,7 @@ mod cache {
         ) {
             self.servers
                 .lock()
-                .unwrap()
+                .expect("client session cache lock poisoned")
                 .get_or_insert_default_and_edit(server_name.clone(), |data| {
                     if data.tls13.len() == data.tls13.capacity() {
                         data.tls13.pop_front();
@@ -192,7 +192,7 @@ mod cache {
         ) -> Option<persist::Tls13ClientSessionValue> {
             self.servers
                 .lock()
-                .unwrap()
+                .expect("client session cache lock poisoned")
                 .get_mut(server_name)
                 .and_then(|data| data.tls13.pop_back())
         }
@@ -201,13 +201,12 @@ mod cache {
     impl fmt::Debug for ClientSessionMemoryCache {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             // Note: we omit self.servers as it may contain sensitive data.
-            f.debug_struct("ClientSessionMemoryCache")
-                .finish()
+            f.debug_struct("ClientSessionMemoryCache").finish()
         }
     }
 }
 
-#[cfg(any(feature = "std", feature = "hashbrown"))]
+#[cfg(any(rustls_feature = "std", rustls_feature = "hashbrown"))]
 pub use cache::ClientSessionMemoryCache;
 
 #[derive(Debug)]
@@ -262,7 +261,7 @@ impl client::ResolvesClientCert for AlwaysResolvesClientRawPublicKeys {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 #[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use core::time::Duration;
@@ -271,22 +270,24 @@ mod tests {
 
     use pki_types::{ServerName, UnixTime};
 
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     use super::ClientSessionMemoryCache;
     use super::NoClientSessionStorage;
     use super::provider::cipher_suite;
-    use crate::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-    use crate::client::{ClientSessionStore, ResolvesClientCert};
-    use crate::msgs::base::PayloadU16;
-    use crate::msgs::enums::NamedGroup;
-    use crate::msgs::handshake::CertificateChain;
-    #[cfg(feature = "tls12")]
-    use crate::msgs::handshake::SessionId;
-    use crate::msgs::persist::Tls13ClientSessionValue;
-    use crate::pki_types::CertificateDer;
-    use crate::suites::SupportedCipherSuite;
-    use crate::sync::Arc;
-    use crate::{DigitallySignedStruct, Error, SignatureScheme, sign};
+    use crate::tls::rustls::client::danger::{
+        HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+    };
+    use crate::tls::rustls::client::{ClientSessionStore, ResolvesClientCert};
+    use crate::tls::rustls::msgs::base::PayloadU16;
+    use crate::tls::rustls::msgs::enums::NamedGroup;
+    use crate::tls::rustls::msgs::handshake::CertificateChain;
+    #[cfg(rustls_feature = "tls12")]
+    use crate::tls::rustls::msgs::handshake::SessionId;
+    use crate::tls::rustls::msgs::persist::Tls13ClientSessionValue;
+    use crate::tls::rustls::pki_types::CertificateDer;
+    use crate::tls::rustls::suites::SupportedCipherSuite;
+    use crate::tls::rustls::sync::Arc;
+    use crate::tls::rustls::{DigitallySignedStruct, Error, SignatureScheme, sign};
 
     #[test]
     fn test_noclientsessionstorage_does_nothing() {
@@ -299,9 +300,9 @@ mod tests {
         c.set_kx_hint(name.clone(), NamedGroup::X25519);
         assert_eq!(None, c.kx_hint(&name));
 
-        #[cfg(feature = "tls12")]
+        #[cfg(rustls_feature = "tls12")]
         {
-            use crate::msgs::persist::Tls12ClientSessionValue;
+            use crate::tls::rustls::msgs::persist::Tls12ClientSessionValue;
             let SupportedCipherSuite::Tls12(tls12_suite) =
                 cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
             else {
@@ -354,9 +355,9 @@ mod tests {
         let server_cert_verifier: Arc<dyn ServerCertVerifier> = Arc::new(DummyServerCertVerifier);
         let resolves_client_cert: Arc<dyn ResolvesClientCert> = Arc::new(DummyResolvesClientCert);
 
-        #[cfg(feature = "tls12")]
+        #[cfg(rustls_feature = "tls12")]
         {
-            use crate::msgs::persist::Tls12ClientSessionValue;
+            use crate::tls::rustls::msgs::persist::Tls12ClientSessionValue;
             let SupportedCipherSuite::Tls12(tls12_suite) =
                 cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
             else {
@@ -405,7 +406,7 @@ mod tests {
 
     /// For each `size` from 1 to 8, the cache keeps one server's key
     /// exchange hint and TLS 1.3 ticket.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     #[test]
     fn test_clientsessionmemorycache_small_sizes_retain_server() {
         for size in 1..=8 {
@@ -422,7 +423,7 @@ mod tests {
 
     /// A cache of size 9 remembers two servers: after three servers are
     /// added, the first is evicted and the other two remain.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     #[test]
     fn test_clientsessionmemorycache_evicts_oldest_server() {
         let c = ClientSessionMemoryCache::new(9);
@@ -442,7 +443,7 @@ mod tests {
     /// Test helper: builds a placeholder TLS 1.3 ticket. Its contents are
     /// empty or dummy values; the tests only check whether the cache
     /// keeps it.
-    #[cfg(feature = "std")]
+    #[cfg(rustls_feature = "std")]
     fn tls13_session(now: UnixTime) -> Tls13ClientSessionValue {
         let SupportedCipherSuite::Tls13(tls13_suite) = cipher_suite::TLS13_AES_256_GCM_SHA384
         else {

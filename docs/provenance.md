@@ -1,8 +1,8 @@
 # Source and package provenance
 
-The original library, documentation, scripts and examples are available under [Apache-2.0](../LICENSE). The package has its own version in `Cargo.toml`. The application supplies its own binaries, admission checks, policy, installation and supervision. The repository includes [a rustls fork](../rustls/README.md) in its own workspace package. The main package includes the [TLS ownership proof](../verification/tls/README.md) and its checker. The fork supplies the matching Rust source. The test supervisor creates fresh credentials for each run.
+The library, documentation, scripts and examples are available under [Apache-2.0](../LICENSE). One `live-handoff` archive contains the library, the [embedded rustls fork](../rustls/README.md), its original license notices and both [rollout](../verification/confirmation/README.md) and [TLS](../verification/tls/README.md) verification inputs. The application supplies both binaries, admission checks, installation and supervision.
 
-The `tls` feature uses the exact `live-handoff-rustls 0.1.3` package with `native-handoff` and no defaults. The fork preserves the rustls choice of Apache-2.0, ISC or MIT. Only the workspace checkout uses `path = "rustls"`. Cargo resolves the versioned package when installing from a registry. Verify both archives together before releasing the fork first and Live Handoff second.
+The optional `tls` feature compiles the included source with the standard library and the AWS-LC provider. The fork preserves the rustls choice of Apache-2.0, ISC or MIT. The compiler switches for this profile are private to the embedded module. In particular, enabling application logging leaves TLS protocol logging disabled. Compare `cargo tree --locked` with `cargo tree --locked --features tls` to see the additional registry dependencies.
 
 ## Dependencies
 
@@ -25,7 +25,14 @@ The optional [logging profile](logging.md) adds [eden_logger 0.1.2](https://crat
 
 ## Install from crates.io
 
-Use the [registry dependency](../README.md#add-it-to-a-service) for an application. Run `cargo check`, then `cargo tree --locked --depth 1`. Check that the resolved dependency is `live-handoff v0.4.4`. Commit the application's lockfile. Its registry entry records the version and archive checksum.
+For the default TCP configuration use this entry in the application's manifest. Add `features = ["tls"]` for the [TLS profile](tls.md).
+
+```toml
+[dependencies]
+live-handoff = { version = "=0.6.0" }
+```
+
+Run `cargo check`, then `cargo tree --locked --depth 1`. The only handoff dependency should be `live-handoff v0.6.0`. Record its checksum in the application's lockfile. When upgrading from a two-package checkout, remove any separate fork dependency or patch and import configuration types through `live_handoff::tls::rustls`.
 
 ## Install from source
 
@@ -33,7 +40,7 @@ To test a local change, place the [checkout](../README.md#try-it-locally) next t
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.5.0", path = "../live-handoff" }
+live-handoff = { version = "=0.6.0", path = "../live-handoff" }
 ```
 
 Run these commands in the application directory.
@@ -45,32 +52,29 @@ cargo check
 cargo tree --locked --depth 1
 ```
 
-A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.5.0` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
+A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.6.0` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
 
-For [verified candidate archives](#reproduce-a-candidate), extract both packages next to your application as `../live-handoff-0.5.0` and `../live-handoff-rustls-0.1.3`. Until the fork is on crates.io, a consuming workspace needs the following override for the extracted packages. Use the source checkout above for a one-line installation.
+For [a verified candidate archive](#reproduce-a-candidate), check its SHA-256 and unpack it beside the application as `../live-handoff-0.6.0`. Use that directory as the dependency path. The embedded TLS code needs no patch.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.5.0", path = "../live-handoff-0.5.0", features = ["tls"] }
-
-[patch.crates-io]
-live-handoff-rustls = { path = "../live-handoff-rustls-0.1.3" }
+live-handoff = { version = "=0.6.0", path = "../live-handoff-0.6.0", features = ["tls"] }
 ```
 
 ## Reproduce a candidate
 
-1. Select the exact reviewed revision of [Live Handoff](https://github.com/eden-dev-inc/live-handoff) in a clean checkout. Check the package version, [changelog](../CHANGELOG.md) and license. Match the source instructions and top changelog entries to their respective packages. Registry examples refer to the last published version. Use Rust 1.93.0 and record `rustc -Vv`.
+1. Select the exact reviewed revision of [Live Handoff](https://github.com/eden-dev-inc/live-handoff) in a clean checkout. Check the package version, [changelog](../CHANGELOG.md) and license. Check that installation examples, the manifest and the newest changelog entry agree. Use Rust 1.93.0 and record `rustc -Vv`.
 2. Run the [contributor checks](../CONTRIBUTING.md) with the default TCP configuration and with all features. `bash scripts/verify-package.sh --canary` builds two applications for a quick walkthrough. Run the full verifier for release evidence.
 3. Inspect the printed archive digest, byte count and revision. Confirm that the two builds have distinct executable hashes and that the demo checks the handler, build and result for every reply. Record [the client and control measurements](latency.md) separately. `bash scripts/verify-package.sh --latency` repeats both examples from two independent builds.
-4. Run `cargo publish --workspace --locked --dry-run --registry crates-io`. Keep the verified package and its digest together with the exact revision. A dry run leaves the registry unchanged. Compare any rebuilt package byte for byte.
+4. Run `cargo publish --locked --dry-run --registry crates-io`. Keep the verified package and its digest together with the exact revision. A dry run leaves the registry unchanged. Compare any rebuilt package byte for byte.
 
 For TLS, capture the [continuous traffic runs](tls-measurements.md) separately from the ownership checks. Record the two worker digests, connection count and worker grouping.
 
-Before publishing the 0.5.0 pair, [verify the unpacked TLS decision](../verification/tls/README.md) from the exact archives you intend to use. CI checks the package contents and the pinned inputs. Full kernel replay is a separate release check.
+Before publishing, [replay both proofs](../verification/tls/README.md#run-from-a-packaged-release) from the exact unpacked archive. CI checks the package contents and the pinned inputs. Full kernel replay is a separate release check.
 
 The verification workflow uploads a review archive for pushes to `main` and pull requests from branches in this repository. Fork pull requests run the checks without uploading an archive. For a fork or an expired artifact, reproduce the package locally from the exact reviewed commit using the steps above.
 
-The archive contains both crates, `SOURCE`, `RUSTC` and `SHA256SUMS`. Unpack it in an empty directory, check `SOURCE` against the reviewed Git revision and run `sha256sum --check SHA256SUMS`. Compare both crate digests with the independent build record before extracting the packages.
+The review archive contains one crate, `SOURCE`, `RUSTC` and `SHA256SUMS`. Unpack it in an empty directory, check `SOURCE` against the reviewed Git revision and run `sha256sum --check SHA256SUMS`. Compare the crate digest with the independent build record before unpacking it.
 
 ## Release handoff
 
@@ -78,5 +82,5 @@ Repository visibility and crate publication are separate decisions.
 
 1. **Before opening the repository**, review the files and history on every branch, PRs and comments, linked work items, Actions logs, downloadable artifacts and any wiki pages. Keep internal ticket names and links out of release notes and source archives. Check that contribution tools will only post information intended for public readers. Verify the reporting route and the checks required for contributions to the default branch.
 2. **Once the repository is public**, try the [canary](../README.md#try-it-locally) from an unauthenticated clone. Confirm the license, issue chooser and [private reporting instructions](../SECURITY.md) are accessible. Check that fork contributions run with read-only access and receive no deployment credentials.
-3. **Before a registry release**, confirm the package owner and the exact approved commit, version, lockfile and archive checksum. Run the full checks above. An Actions artifact or dry run conveys no publishing approval.
-4. **After an authorized publication**, compare the registry checksum and downloaded crate with the approved archive. Use the exact registry version without a path in a fresh application. Repeat the [rollout](rollout.md) and [cache](cache.md) examples. Resolve any difference before recommending the new version.
+3. **Before a registry release**, confirm the package owner or new-name availability and the exact approved commit, version, lockfile and archive checksum. Run the full checks above. An Actions artifact or dry run conveys no publishing approval.
+4. **After an authorized publication**, compare the registry checksum and downloaded crate with the approved archive. Run `bash scripts/verify-package.sh --registry` from that same clean revision. It matches the registry checksum and builds fresh applications with the exact registry version and no path overrides. Repeat the [rollout](rollout.md) and [cache](cache.md) examples. Resolve any difference before recommending the new version.

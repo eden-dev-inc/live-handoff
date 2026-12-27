@@ -7,13 +7,15 @@ use pki_types::DnsName;
 
 use super::buffers::{BufferPolicy, Output, Pending};
 use super::{BufferSizes, Error, TLS13_AES_128_GCM_SHA256, TransportKey, digest};
-use crate::common_state::{HandshakeKind, KxState, Side};
-use crate::crypto::CryptoProvider;
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::enums::NamedGroup;
-use crate::msgs::handshake::{CERTIFICATE_MAX_SIZE_LIMIT, CertificateChain, ProtocolName};
-use crate::tls13::key_schedule::KeyScheduleTraffic;
-use crate::{CommonState, ConnectionCommon, ProtocolVersion};
+use crate::tls::rustls::common_state::{HandshakeKind, KxState, Side};
+use crate::tls::rustls::crypto::CryptoProvider;
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::enums::NamedGroup;
+use crate::tls::rustls::msgs::handshake::{
+    CERTIFICATE_MAX_SIZE_LIMIT, CertificateChain, ProtocolName,
+};
+use crate::tls::rustls::tls13::key_schedule::KeyScheduleTraffic;
+use crate::tls::rustls::{CommonState, ConnectionCommon, ProtocolVersion};
 
 // Each role has a fixed header and a bounded certificate chain. Only the
 // client also needs the exact staple passed to its upstream verifier.
@@ -76,10 +78,7 @@ impl Context<'_> {
         (name.len() as u16).encode(&mut bytes);
         bytes.extend_from_slice(name);
         ProtocolName::from(self.alpn.to_vec()).encode(&mut bytes);
-        (self
-            .max_fragment_size
-            .unwrap_or_default() as u32)
-            .encode(&mut bytes);
+        (self.max_fragment_size.unwrap_or_default() as u32).encode(&mut bytes);
         bytes
     }
 
@@ -91,18 +90,9 @@ impl Context<'_> {
         if !conn.handoff_boundary() {
             return Err(Error::Busy);
         }
-        let limits = conn
-            .handoff_limits()
-            .ok_or(Error::Busy)?;
-        let chain = conn
-            .peer_certificates
-            .as_ref()
-            .ok_or(Error::Unauthorized)?;
-        if chain
-            .first()
-            .map(|cert| digest(cert.as_ref()))
-            != Some(self.peer_sha256)
-        {
+        let limits = conn.handoff_limits().ok_or(Error::Busy)?;
+        let chain = conn.peer_certificates.as_ref().ok_or(Error::Unauthorized)?;
+        if chain.first().map(|cert| digest(cert.as_ref())) != Some(self.peer_sha256) {
             return Err(Error::Unauthorized);
         }
         let traffic = conn
@@ -112,13 +102,8 @@ impl Context<'_> {
             .ok()
             .and_then(|state| state.handoff_schedule())
             .ok_or(Error::Busy)?;
-        let group = conn
-            .negotiated_key_exchange_group()
-            .ok_or(Error::Profile)?;
-        let (read, write) = conn
-            .record_layer
-            .handoff_progress()
-            .ok_or(Error::Busy)?;
+        let group = conn.negotiated_key_exchange_group().ok_or(Error::Profile)?;
+        let (read, write) = conn.record_layer.handoff_progress().ok_or(Error::Busy)?;
         let output = conn.handoff_output();
         if self.buffers.updates {
             if !output.valid(BufferSizes::measure(conn).pending_tls, write) {
@@ -184,20 +169,14 @@ impl Context<'_> {
             .try_into()
             .map_err(|_| Error::Invalid)?;
         let chain = CertificateChain::read(&mut reader).map_err(|_| Error::Invalid)?;
-        if chain
-            .first()
-            .map(|cert| digest(cert.as_ref()))
-            != Some(self.peer_sha256)
-        {
+        if chain.first().map(|cert| digest(cert.as_ref())) != Some(self.peer_sha256) {
             return Err(Error::Unauthorized);
         }
         let pending = Pending::open(self.buffers.limits, key, frame, &mut reader)?;
         if output.is_some_and(|kind| !kind.valid(pending.sizes.pending_tls, write)) {
             return Err(Error::Invalid);
         }
-        let suite = TLS13_AES_128_GCM_SHA256
-            .tls13()
-            .ok_or(Error::Profile)?;
+        let suite = TLS13_AES_128_GCM_SHA256.tls13().ok_or(Error::Profile)?;
 
         // This connection was created inside receive and has never driven I/O.
         // A failure at any point drops it without returning a serving owner.

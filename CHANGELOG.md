@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### 0.6.0
+
+Install a single `live-handoff` dependency for TCP, rollout and optional TLS. The crate includes the reviewed rustls source, notices and both Anneal and Lean verification guides. Enable `tls` to compile the embedded module. The default TCP graph still excludes the TLS provider.
+
+**Migration.** Remove the separate TLS dependency and any Cargo patch. Continue importing configuration types from `live_handoff::tls::rustls`. These types now belong to Live Handoff. Rebuild applications that passed types from a separately compiled fork across their API boundary. See the [migration guide](docs/tls.md#enable-tls).
+
+## Withdrawn registry versions
+
+The earlier two-package layout and the 0.4.4 download have been retired. The following entries describe those builds for historical comparison.
+
 ### 0.5.0
 
 Enable the optional [`tls` feature](docs/tls.md) to hand off an enrolled TLS 1.3 server or client on Linux. Cooperating workers can transfer bounded TLS queues and a pending key update. The supervisor supplies approved worker identities, the original socket and a single decision. The [rustls fork](rustls/README.md) lives in this repository and builds only when selected by the application. Default TCP features and the rollout proof inputs are unchanged.
@@ -12,11 +22,9 @@ Authenticate the replacement in the background with `Profile::preflight`. Keep s
 
 Attach optional fast-telemetry and Eden Logger observations to either TLS profile. The [continuous traffic example](docs/tls-measurements.md) compares promotion and rollback with steady service, including a separate slow exchange on a shared worker.
 
-## Registry releases
-
 ### 0.4.4
 
-Install [Live Handoff from crates.io](https://crates.io/crates/live-handoff/0.4.4) using one dependency. The first public release includes TCP handoff, drain and recycle policies, progressive rollouts and rollback, plus optional cache retention, telemetry and logging. See the [two-build canary](README.md#try-it-locally) and [reproducible ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/verification/confirmation/README.md). The runtime, proof inputs and dependency versions are unchanged from 0.4.3.
+The first public release included TCP handoff, drain and recycle policies, progressive rollouts and rollback, plus optional cache retention, telemetry and logging. See the [two-build canary](README.md#try-it-locally) and [reproducible ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/v0.4.4/verification/confirmation/README.md). The runtime, proof inputs and dependency versions are unchanged from 0.4.3.
 
 ## Earlier development versions
 

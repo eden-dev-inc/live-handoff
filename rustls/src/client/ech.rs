@@ -6,29 +6,31 @@ use core::iter;
 use pki_types::{DnsName, EchConfigListBytes, ServerName};
 use subtle::ConstantTimeEq;
 
-use crate::CipherSuite::TLS_EMPTY_RENEGOTIATION_INFO_SCSV;
-use crate::client::tls13;
-use crate::crypto::SecureRandom;
-use crate::crypto::hash::Hash;
-use crate::crypto::hpke::{EncapsulatedSecret, Hpke, HpkePublicKey, HpkeSealer, HpkeSuite};
-use crate::hash_hs::{HandshakeHash, HandshakeHashBuffer};
-use crate::log::{debug, trace, warn};
-use crate::msgs::base::{Payload, PayloadU16};
-use crate::msgs::codec::{Codec, Reader};
-use crate::msgs::enums::{ExtensionType, HpkeKem};
-use crate::msgs::handshake::{
+use crate::tls::rustls::CipherSuite::TLS_EMPTY_RENEGOTIATION_INFO_SCSV;
+use crate::tls::rustls::client::tls13;
+use crate::tls::rustls::crypto::SecureRandom;
+use crate::tls::rustls::crypto::hash::Hash;
+use crate::tls::rustls::crypto::hpke::{
+    EncapsulatedSecret, Hpke, HpkePublicKey, HpkeSealer, HpkeSuite,
+};
+use crate::tls::rustls::hash_hs::{HandshakeHash, HandshakeHashBuffer};
+use crate::tls::rustls::log::{debug, trace, warn};
+use crate::tls::rustls::msgs::base::{Payload, PayloadU16};
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::msgs::enums::{ExtensionType, HpkeKem};
+use crate::tls::rustls::msgs::handshake::{
     ClientExtensions, ClientHelloPayload, EchConfigContents, EchConfigPayload, Encoding,
     EncryptedClientHello, EncryptedClientHelloOuter, HandshakeMessagePayload, HandshakePayload,
     HelloRetryRequest, HpkeKeyConfig, HpkeSymmetricCipherSuite, PresharedKeyBinder,
     PresharedKeyOffer, Random, ServerHelloPayload, ServerNamePayload,
 };
-use crate::msgs::message::{Message, MessagePayload};
-use crate::msgs::persist;
-use crate::msgs::persist::Retrieved;
-use crate::tls13::key_schedule::{
+use crate::tls::rustls::msgs::message::{Message, MessagePayload};
+use crate::tls::rustls::msgs::persist;
+use crate::tls::rustls::msgs::persist::Retrieved;
+use crate::tls::rustls::tls13::key_schedule::{
     KeyScheduleEarly, KeyScheduleHandshakeStart, server_ech_hrr_confirmation_secret,
 };
-use crate::{
+use crate::tls::rustls::{
     AlertDescription, ClientConfig, CommonState, EncryptedClientHelloError, Error,
     PeerIncompatible, PeerMisbehaved, ProtocolVersion, Tls13CipherSuite,
 };
@@ -108,7 +110,7 @@ impl EchConfig {
 
         // Note: we name the index var _i because if the log feature is disabled
         //       it is unused.
-        #[cfg_attr(not(feature = "logging"), allow(clippy::unused_enumerate_index))]
+        #[cfg_attr(not(rustls_feature = "logging"), allow(clippy::unused_enumerate_index))]
         for (_i, config) in ech_configs.iter().enumerate() {
             let contents = match config {
                 EchConfigPayload::V18(contents) => contents,
@@ -139,10 +141,7 @@ impl EchConfig {
                     kem: key_config.kem_id,
                     sym: *cipher_suite,
                 };
-                if let Some(hpke) = hpke_suites
-                    .iter()
-                    .find(|hpke| hpke.suite() == suite)
-                {
+                if let Some(hpke) = hpke_suites.iter().find(|hpke| hpke.suite() == suite) {
                     debug!(
                         "selected ECH config ID {:?} suite {:?} public_name {:?}",
                         key_config.config_id, suite, contents.public_name
@@ -166,9 +165,7 @@ impl EchConfig {
         EchState::new(
             self,
             server_name.clone(),
-            config
-                .client_auth_cert_resolver
-                .has_certs(),
+            config.client_auth_cert_resolver.has_certs(),
             config.provider.secure_random,
             config.enable_sni,
         )
@@ -240,7 +237,7 @@ impl EchGreaseConfig {
                         symmetric_cipher_suites: vec![suite.sym],
                     },
                     maximum_name_length: 0,
-                    public_name: DnsName::try_from("filler").unwrap(),
+                    public_name: DnsName::try_from("filler").expect("valid placeholder DNS label"),
                     extensions: Vec::default(),
                 }),
                 suite: self.suite,
@@ -263,7 +260,7 @@ impl EchGreaseConfig {
                 .tag_len()
                 // Safety: we have confirmed the AEAD is supported when building the config. All
                 //  supported AEADs have a tag length.
-                .unwrap();
+                .expect("selected ECH algorithm has a tag length");
         let mut payload = vec![0; payload_len];
         secure_random.fill(&mut payload)?;
 
@@ -409,7 +406,7 @@ impl EchState {
                 .tag_len()
                 // Safety: we've already verified this AEAD is supported when loading the config
                 // that was used to create the ECH context. All supported AEADs have a tag length.
-                .unwrap();
+                .expect("selected ECH algorithm has a tag length");
 
         // Outer hello's created in response to a hello retry request omit the enc value.
         let enc = match retry_req.is_some() {
@@ -468,9 +465,7 @@ impl EchState {
         }
 
         // Start the inner transcript hash now that we know the hash algorithm to use.
-        let inner_transcript = self
-            .inner_hello_transcript
-            .start_hash(hash);
+        let inner_transcript = self.inner_hello_transcript.start_hash(hash);
 
         // Fork the transcript that we've started with the inner hello to use for a confirmation step.
         // We need to preserve the original inner_transcript to use if this confirmation succeeds.
@@ -581,10 +576,7 @@ impl EchState {
     pub(crate) fn transcript_hrr_update(&mut self, hash: &'static dyn Hash, m: &Message<'_>) {
         trace!("Updating ECH inner transcript for HRR");
 
-        let inner_transcript = self
-            .inner_hello_transcript
-            .clone()
-            .start_hash(hash);
+        let inner_transcript = self.inner_hello_transcript.clone().start_hash(hash);
 
         let mut inner_transcript_buffer = inner_transcript.into_hrr_buffer();
         inner_transcript_buffer.add_message(m);
@@ -753,8 +745,7 @@ impl EchState {
         };
 
         // Update the inner transcript buffer with the inner hello message.
-        self.inner_hello_transcript
-            .add_message(&inner_hello_msg);
+        self.inner_hello_transcript.add_message(&inner_hello_msg);
 
         encoded_hello
     }
@@ -764,13 +755,11 @@ impl EchState {
         for ident in psk_offer.identities.iter_mut() {
             // "For each PSK identity advertised in the ClientHelloInner, the
             // client generates a random PSK identity with the same length."
-            self.secure_random
-                .fill(&mut ident.identity.0)?;
+            self.secure_random.fill(&mut ident.identity.0)?;
             // "It also generates a random, 32-bit, unsigned integer to use as
             // the obfuscated_ticket_age."
             let mut ticket_age = [0_u8; 4];
-            self.secure_random
-                .fill(&mut ticket_age)?;
+            self.secure_random.fill(&mut ticket_age)?;
             ident.obfuscated_ticket_age = u32::from_be_bytes(ticket_age);
         }
 
@@ -783,8 +772,7 @@ impl EchState {
                 // We can't access the wrapped binder PresharedKeyBinder's PayloadU8 mutably,
                 // so we construct new PresharedKeyBinder's from scratch with the same length.
                 let mut new_binder = vec![0; old_binder.as_ref().len()];
-                self.secure_random
-                    .fill(&mut new_binder)?;
+                self.secure_random.fill(&mut new_binder)?;
                 Ok::<PresharedKeyBinder, Error>(PresharedKeyBinder::from(new_binder))
             })
             .collect::<Result<_, _>>()?;
@@ -864,14 +852,14 @@ pub(crate) fn fatal_alert_required(
     )
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use std::string::String;
 
     use super::*;
-    use crate::enums::CipherSuite;
-    use crate::msgs::enums::{Compression, HpkeAead, HpkeKdf};
-    use crate::msgs::handshake::{Random, ServerExtensions, SessionId};
+    use crate::tls::rustls::enums::CipherSuite;
+    use crate::tls::rustls::msgs::enums::{Compression, HpkeAead, HpkeKdf};
+    use crate::tls::rustls::msgs::handshake::{Random, ServerExtensions, SessionId};
 
     #[test]
     fn server_hello_conf_alters_server_hello_random() {
@@ -972,11 +960,13 @@ mod tests {
     #[macro_rules_attribute::apply(test_for_each_provider)]
     mod hello_retry_request {
         use super::*;
-        use crate::common_state::Side;
-        use crate::crypto::SharedSecret;
-        use crate::msgs::base::PayloadU16;
-        use crate::msgs::handshake::{HelloRetryRequestExtensions, SupportedProtocolVersions};
-        use crate::tls13::key_schedule::KeySchedulePreHandshake;
+        use crate::tls::rustls::common_state::Side;
+        use crate::tls::rustls::crypto::SharedSecret;
+        use crate::tls::rustls::msgs::base::PayloadU16;
+        use crate::tls::rustls::msgs::handshake::{
+            HelloRetryRequestExtensions, SupportedProtocolVersions,
+        };
+        use crate::tls::rustls::tls13::key_schedule::KeySchedulePreHandshake;
 
         #[test]
         fn ech_rejection_in_server_hello_after_acceptance_in_hello_retry_request() {
@@ -985,9 +975,7 @@ mod tests {
             let mut state = ech_state();
 
             // the server accepts our offer in its hello retry request...
-            state
-                .ech_hello(outer_hello(), None, &None)
-                .unwrap();
+            state.ech_hello(outer_hello(), None, &None).unwrap();
             let hrr = accepting_hello_retry_request(&state, suite);
             assert!(
                 state
@@ -995,9 +983,7 @@ mod tests {
                     .unwrap()
             );
             state.transcript_hrr_update(hash, &hrr_message(&hrr));
-            state
-                .ech_hello(outer_hello(), Some(&hrr), &None)
-                .unwrap();
+            state.ech_hello(outer_hello(), Some(&hrr), &None).unwrap();
 
             // ...but its server hello does not confirm that acceptance
             let server_hello = server_hello(suite);
@@ -1025,9 +1011,7 @@ mod tests {
 
             // without a hello retry request, a confirming server hello accepts ECH
             let mut state = ech_state();
-            state
-                .ech_hello(outer_hello(), None, &None)
-                .unwrap();
+            state.ech_hello(outer_hello(), None, &None).unwrap();
             let server_hello = confirming_server_hello(&state, &mut key_schedule, suite);
             let mut server_name = inner_name();
             assert!(
@@ -1047,9 +1031,7 @@ mod tests {
 
             // but after a rejecting hello retry request, a confirming server hello cannot revive it
             let mut state = ech_state();
-            state
-                .ech_hello(outer_hello(), None, &None)
-                .unwrap();
+            state.ech_hello(outer_hello(), None, &None).unwrap();
             let hrr = hello_retry_request(suite, None);
             assert!(
                 !state
@@ -1316,7 +1298,7 @@ mod tests {
             _info: &[u8],
             _aad: &[u8],
             _ciphertext: &[u8],
-            _secret_key: &crate::crypto::hpke::HpkePrivateKey,
+            _secret_key: &crate::tls::rustls::crypto::hpke::HpkePrivateKey,
         ) -> Result<Vec<u8>, Error> {
             todo!()
         }
@@ -1326,15 +1308,22 @@ mod tests {
             &self,
             _enc: &EncapsulatedSecret,
             _info: &[u8],
-            _secret_key: &crate::crypto::hpke::HpkePrivateKey,
-        ) -> Result<Box<dyn crate::crypto::hpke::HpkeOpener + 'static>, Error> {
+            _secret_key: &crate::tls::rustls::crypto::hpke::HpkePrivateKey,
+        ) -> Result<Box<dyn crate::tls::rustls::crypto::hpke::HpkeOpener + 'static>, Error>
+        {
             todo!()
         }
 
         #[cfg_attr(coverage_nightly, coverage(off))]
         fn generate_key_pair(
             &self,
-        ) -> Result<(HpkePublicKey, crate::crypto::hpke::HpkePrivateKey), Error> {
+        ) -> Result<
+            (
+                HpkePublicKey,
+                crate::tls::rustls::crypto::hpke::HpkePrivateKey,
+            ),
+            Error,
+        > {
             todo!()
         }
 
@@ -1357,7 +1346,7 @@ mod tests {
     struct FixedRandom;
 
     impl SecureRandom for FixedRandom {
-        fn fill(&self, buf: &mut [u8]) -> Result<(), crate::rand::GetRandomFailed> {
+        fn fill(&self, buf: &mut [u8]) -> Result<(), crate::tls::rustls::rand::GetRandomFailed> {
             buf.fill(0x55);
             Ok(())
         }

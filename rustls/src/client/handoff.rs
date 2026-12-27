@@ -16,36 +16,38 @@ use std::os::unix::net::UnixStream;
 use pki_types::{CertificateDer, DnsName, ServerName};
 
 use super::{ClientConfig, ClientConnection, ClientConnectionData, EchStatus, Resumption, tls13};
-use crate::common_state::{Protocol, Side};
-use crate::conn::ConnectionCore;
-use crate::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
-use crate::handoff::buffers::{self, BufferPolicy, Pending};
-use crate::handoff::state::{Context, MAX_STAPLE, Outgoing};
-pub use crate::handoff::{BufferSizes, Error, Grant as ConnectionGrant, Worker};
-use crate::handoff::{Channel, Role, TransportKey, cookie, digest, established, supported};
-use crate::handoff::{Endpoint, Measurements, Observer, Phase, Setup};
-use crate::msgs::codec::{Codec, Reader};
-use crate::sync::Arc;
-use crate::verify::ServerCertVerified;
-use crate::{
+use crate::tls::rustls::common_state::{Protocol, Side};
+use crate::tls::rustls::conn::ConnectionCore;
+use crate::tls::rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256;
+use crate::tls::rustls::handoff::buffers::{self, BufferPolicy, Pending};
+use crate::tls::rustls::handoff::state::{Context, MAX_STAPLE, Outgoing};
+pub use crate::tls::rustls::handoff::{BufferSizes, Error, Grant as ConnectionGrant, Worker};
+use crate::tls::rustls::handoff::{
+    Channel, Role, TransportKey, cookie, digest, established, supported,
+};
+use crate::tls::rustls::handoff::{Endpoint, Measurements, Observer, Phase, Setup};
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+use crate::tls::rustls::sync::Arc;
+use crate::tls::rustls::verify::ServerCertVerified;
+use crate::tls::rustls::{
     CommonState, NoKeyLog, ProtocolVersion, ServerConfig, ServerConnection, SignatureScheme,
     StreamOwned,
 };
 
-#[cfg(all(test, not(feature = "fips")))]
+#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
 mod test;
 
 /// A failed preparation that retains the original upstream connection.
-/// Call [resume](crate::handoff::Refused::resume) to keep serving.
-pub type Refused = crate::handoff::Refused<Client>;
+/// Call [resume](crate::tls::rustls::handoff::Refused::resume) to keep serving.
+pub type Refused = crate::tls::rustls::handoff::Refused<Client>;
 
 /// An upstream connection parked until the supervisor commits or rolls back.
-/// Choose [commit](crate::handoff::Prepared::commit) or
-/// [rollback](crate::handoff::Prepared::rollback) exactly once.
-pub type Prepared = crate::handoff::Prepared<Client>;
+/// Choose [commit](crate::tls::rustls::handoff::Prepared::commit) or
+/// [rollback](crate::tls::rustls::handoff::Prepared::rollback) exactly once.
+pub type Prepared = crate::tls::rustls::handoff::Prepared<Client>;
 
 /// A control connection ready for [Client::prepare_with].
-pub type Preflight = crate::handoff::Preflight<Grant>;
+pub type Preflight = crate::tls::rustls::handoff::Preflight<Grant>;
 
 /// The supervisor independently supplies both pins and the operation to each worker.
 /// Never take these values from the other worker.
@@ -107,15 +109,9 @@ impl Profile {
             || config.enable_early_data
             || config.enable_secret_extraction
             || config.fips()
-            || config
-                .verifier
-                .requires_raw_public_keys()
-            || config
-                .client_auth_cert_resolver
-                .only_raw_public_keys()
-            || !config
-                .client_auth_cert_resolver
-                .has_certs()
+            || config.verifier.requires_raw_public_keys()
+            || config.client_auth_cert_resolver.only_raw_public_keys()
+            || !config.client_auth_cert_resolver.has_certs()
         {
             return Err(Error::Profile);
         }
@@ -154,20 +150,19 @@ impl Profile {
         authentication: ServerConfig,
         grant: Grant,
     ) -> Result<Preflight, Error> {
-        self.measurements
-            .setup(Setup::Preflight, || {
-                grant.connection.remaining()?;
-                if grant.connection.policy != self.policy
-                    || grant.connection.socket_cookie == 0
-                    || grant.connection.client_sha256 == [0; 32]
-                    || grant.server_sha256 == [0; 32]
-                {
-                    return Err(Error::Unauthorized);
-                }
-                let channel =
-                    Channel::source(control, authentication, &grant.connection, grant.role())?;
-                Ok(Preflight { grant, channel })
-            })
+        self.measurements.setup(Setup::Preflight, || {
+            grant.connection.remaining()?;
+            if grant.connection.policy != self.policy
+                || grant.connection.socket_cookie == 0
+                || grant.connection.client_sha256 == [0; 32]
+                || grant.server_sha256 == [0; 32]
+            {
+                return Err(Error::Unauthorized);
+            }
+            let channel =
+                Channel::source(control, authentication, &grant.connection, grant.role())?;
+            Ok(Preflight { grant, channel })
+        })
     }
 
     /// Opt into bounded TLS queues. Both workers must set identical limits.
@@ -225,27 +220,16 @@ impl Profile {
         if local_pin != grant.connection.client_sha256
             || digest(local.as_ref()) != local_pin
             || identity.keys_match().is_err()
-            || identity
-                .key
-                .choose_scheme(&[scheme])
-                .is_none()
+            || identity.key.choose_scheme(&[scheme]).is_none()
         {
             return Err(Error::Unauthorized);
         }
-        let chain = common
-            .peer_certificates()
-            .ok_or(Error::Unauthorized)?;
-        let (leaf, intermediates) = chain
-            .split_first()
-            .ok_or(Error::Unauthorized)?;
+        let chain = common.peer_certificates().ok_or(Error::Unauthorized)?;
+        let (leaf, intermediates) = chain.split_first().ok_or(Error::Unauthorized)?;
         let verifier = &self.config.verifier;
-        let server_scheme = auth
-            .server_scheme
-            .ok_or(Error::Unauthorized)?;
+        let server_scheme = auth.server_scheme.ok_or(Error::Unauthorized)?;
         if digest(leaf.as_ref()) != grant.server_sha256
-            || !verifier
-                .supported_verify_schemes()
-                .contains(&server_scheme)
+            || !verifier.supported_verify_schemes().contains(&server_scheme)
         {
             return Err(Error::Unauthorized);
         }
@@ -305,10 +289,7 @@ impl Authentication {
         if len > MAX_STAPLE {
             return Err(Error::Invalid);
         }
-        let ocsp = input
-            .take(len)
-            .ok_or(Error::Invalid)?
-            .to_vec();
+        let ocsp = input.take(len).ok_or(Error::Invalid)?.to_vec();
         Ok((
             Self {
                 server_scheme: Some(server_scheme),
@@ -370,10 +351,7 @@ impl Client {
 
     /// Finish the handshake or perform a round of TLS I/O.
     pub fn complete_io(&mut self) -> io::Result<(usize, usize)> {
-        let result = self
-            .stream
-            .conn
-            .complete_io(&mut self.stream.sock)?;
+        let result = self.stream.conn.complete_io(&mut self.stream.sock)?;
         self.checked_auth()
             .map_err(|_| io::ErrorKind::PermissionDenied)?;
         Ok(result)
@@ -384,12 +362,7 @@ impl Client {
         if conn.is_handshaking() {
             return Err(Error::Busy);
         }
-        let auth = conn
-            .core
-            .data
-            .handoff
-            .as_deref()
-            .ok_or(Error::Profile)?;
+        let auth = conn.core.data.handoff.as_deref().ok_or(Error::Profile)?;
         if !established(conn)
             || conn.ech_status() != EchStatus::NotOffered
             || conn.is_early_data_accepted()
@@ -465,9 +438,7 @@ impl Client {
 
     fn capture(&self, grant: &Grant) -> Result<Outgoing<'_>, Error> {
         let auth = self.checked_auth()?;
-        let server_scheme = auth
-            .server_scheme
-            .ok_or(Error::Profile)?;
+        let server_scheme = auth.server_scheme.ok_or(Error::Profile)?;
         let (client_scheme, pin) = auth.client.ok_or(Error::Profile)?;
         if pin != grant.connection.client_sha256 {
             return Err(Error::Unauthorized);
@@ -476,17 +447,14 @@ impl Client {
             return Err(Error::Profile);
         }
         let conn = self.connection();
-        self.profile
-            .context(grant)
-            .capture(conn, |metadata| {
-                server_scheme.encode(metadata);
-                client_scheme.encode(metadata);
-                metadata.extend_from_slice(&pin);
-                conn.tls13_tickets_received()
-                    .encode(metadata);
-                (auth.ocsp.len() as u16).encode(metadata);
-                metadata.extend_from_slice(&auth.ocsp);
-            })
+        self.profile.context(grant).capture(conn, |metadata| {
+            server_scheme.encode(metadata);
+            client_scheme.encode(metadata);
+            metadata.extend_from_slice(&pin);
+            conn.tls13_tickets_received().encode(metadata);
+            (auth.ocsp.len() as u16).encode(metadata);
+            metadata.extend_from_slice(&auth.ocsp);
+        })
     }
 
     /// Stage on the same socket without sending a ClientHello or doing any
@@ -568,9 +536,7 @@ impl Client {
         let state = tls13::resume(
             profile.config.clone(),
             profile.server_name(),
-            TLS13_AES_128_GCM_SHA256
-                .tls13()
-                .ok_or(Error::Profile)?,
+            TLS13_AES_128_GCM_SHA256.tls13().ok_or(Error::Profile)?,
             traffic,
             verified,
         );

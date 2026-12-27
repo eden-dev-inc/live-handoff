@@ -2,16 +2,18 @@ use alloc::boxed::Box;
 use alloc::vec;
 
 use super::ServerConnectionData;
-use crate::common_state::Context;
-use crate::enums::{CipherSuite, SignatureScheme};
-use crate::msgs::base::PayloadU16;
-use crate::msgs::enums::{Compression, NamedGroup};
-use crate::msgs::handshake::{
+use crate::tls::rustls::common_state::Context;
+use crate::tls::rustls::enums::{CipherSuite, SignatureScheme};
+use crate::tls::rustls::msgs::base::PayloadU16;
+use crate::tls::rustls::msgs::enums::{Compression, NamedGroup};
+use crate::tls::rustls::msgs::handshake::{
     ClientExtensions, ClientHelloPayload, HandshakeMessagePayload, HandshakePayload, KeyShareEntry,
     Random, ServerNamePayload, SessionId, SupportedProtocolVersions,
 };
-use crate::msgs::message::{Message, MessagePayload};
-use crate::{CommonState, Error, PeerIncompatible, PeerMisbehaved, ProtocolVersion, Side};
+use crate::tls::rustls::msgs::message::{Message, MessagePayload};
+use crate::tls::rustls::{
+    CommonState, Error, PeerIncompatible, PeerMisbehaved, ProtocolVersion, Side,
+};
 
 #[test]
 fn null_compression_required() {
@@ -67,28 +69,30 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::super::*;
-    use crate::common_state::KxState;
-    use crate::crypto::{
+    use crate::tls::rustls::common_state::KxState;
+    use crate::tls::rustls::crypto::{
         ActiveKeyExchange, CryptoProvider, KeyExchangeAlgorithm, SupportedKxGroup,
     };
-    use crate::enums::CertificateType;
-    use crate::msgs::codec::{Codec, Reader};
-    use crate::msgs::handshake::{
+    use crate::tls::rustls::enums::CertificateType;
+    use crate::tls::rustls::msgs::codec::{Codec, Reader};
+    use crate::tls::rustls::msgs::handshake::{
         PresharedKeyBinder, PresharedKeyIdentity, PresharedKeyOffer, PskKeyExchangeModes,
     };
-    use crate::msgs::message::HEADER_SIZE;
-    use crate::msgs::persist;
-    use crate::pki_types::pem::PemObject;
-    use crate::pki_types::{CertificateDer, PrivateKeyDer};
-    use crate::server::{AlwaysResolvesServerRawPublicKeys, ServerConfig, ServerConnection};
-    use crate::sign::CertifiedKey;
-    use crate::sync::Arc;
-    use crate::tls13::key_schedule::KeyScheduleEarly;
-    use crate::{
+    use crate::tls::rustls::msgs::message::HEADER_SIZE;
+    use crate::tls::rustls::msgs::persist;
+    use crate::tls::rustls::pki_types::pem::PemObject;
+    use crate::tls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use crate::tls::rustls::server::{
+        AlwaysResolvesServerRawPublicKeys, ServerConfig, ServerConnection,
+    };
+    use crate::tls::rustls::sign::CertifiedKey;
+    use crate::tls::rustls::sync::Arc;
+    use crate::tls::rustls::tls13::key_schedule::KeyScheduleEarly;
+    use crate::tls::rustls::{
         CipherSuiteCommon, SupportedCipherSuite, Tls12CipherSuite, Tls13CipherSuite, version,
     };
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     #[test]
     fn test_server_rejects_no_extended_master_secret_extension_when_require_ems_or_fips() {
         let provider = super::provider::default_provider();
@@ -107,17 +111,14 @@ mod tests {
         let mut conn = ServerConnection::new(config.into()).unwrap();
 
         let mut ch = minimal_client_hello();
-        ch.extensions
-            .extended_master_secret_request
-            .take();
+        ch.extensions.extended_master_secret_request.take();
         let ch = Message {
             version: ProtocolVersion::TLSv1_3,
             payload: MessagePayload::handshake(HandshakeMessagePayload(
                 HandshakePayload::ClientHello(ch),
             )),
         };
-        conn.read_tls(&mut ch.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut ch.into_wire_bytes().as_slice()).unwrap();
 
         assert_eq!(
             conn.process_new_packets(),
@@ -127,7 +128,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     #[test]
     fn server_picks_ffdhe_group_when_clienthello_has_no_ffdhe_group_in_groups_ext() {
         let config = ServerConfig::builder_with_provider(ffdhe_provider().into())
@@ -147,7 +148,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     #[test]
     fn server_picks_ffdhe_group_when_clienthello_has_no_groups_ext() {
         let config = ServerConfig::builder_with_provider(ffdhe_provider().into())
@@ -168,7 +169,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     #[test]
     fn server_accepts_client_with_no_ecpoints_extension_and_only_ffdhe_cipher_suites() {
         let config = ServerConfig::builder_with_provider(ffdhe_provider().into())
@@ -199,8 +200,7 @@ mod tests {
                 HandshakePayload::ClientHello(client_hello),
             )),
         };
-        conn.read_tls(&mut ch.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut ch.into_wire_bytes().as_slice()).unwrap();
         conn.process_new_packets().unwrap();
 
         let KxState::Start(skxg) = &conn.kx_state else {
@@ -221,8 +221,7 @@ mod tests {
         };
 
         let mut conn = ServerConnection::new(server_config_for_rpk().into()).unwrap();
-        conn.read_tls(&mut ch.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut ch.into_wire_bytes().as_slice()).unwrap();
         assert_eq!(
             conn.process_new_packets().unwrap_err(),
             PeerIncompatible::IncorrectCertificateTypeExtension.into(),
@@ -241,8 +240,7 @@ mod tests {
         };
 
         let mut conn = ServerConnection::new(server_config_for_rpk().into()).unwrap();
-        conn.read_tls(&mut ch.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut ch.into_wire_bytes().as_slice()).unwrap();
         assert_eq!(
             conn.process_new_packets().unwrap_err(),
             PeerIncompatible::IncorrectCertificateTypeExtension.into(),
@@ -284,8 +282,7 @@ mod tests {
             PresharedKeyIdentity::new(vec![0u8; 16], 0),
             vec![0u8; 32],
         ));
-        conn.read_tls(&mut encode(first).as_slice())
-            .unwrap();
+        conn.read_tls(&mut encode(first).as_slice()).unwrap();
         conn.process_new_packets().unwrap();
 
         // the second hello follows the retry, but drops the PSK offer entirely.
@@ -294,8 +291,7 @@ mod tests {
             psk_dhe: true,
             psk: false,
         });
-        conn.read_tls(&mut encode(second).as_slice())
-            .unwrap();
+        conn.read_tls(&mut encode(second).as_slice()).unwrap();
 
         assert_eq!(
             conn.process_new_packets().unwrap_err(),
@@ -338,16 +334,14 @@ mod tests {
         let mut first = minimal_client_hello();
         first.cipher_suites = vec![CipherSuite::TLS13_AES_128_GCM_SHA256];
         first.extensions.key_shares = Some(vec![]);
-        conn.read_tls(&mut encode(first).as_slice())
-            .unwrap();
+        conn.read_tls(&mut encode(first).as_slice()).unwrap();
         conn.process_new_packets().unwrap();
 
         // the second hello follows the retry, but offers only a different suite. It shares
         // the retried suite's hash, so the transcript stays valid and nothing else objects.
         let mut second = minimal_client_hello();
         second.cipher_suites = vec![TLS13_AES_128_GCM_SHA256_ALT.suite()];
-        conn.read_tls(&mut encode(second).as_slice())
-            .unwrap();
+        conn.read_tls(&mut encode(second).as_slice()).unwrap();
 
         assert_eq!(
             conn.process_new_packets().unwrap_err(),
@@ -375,7 +369,7 @@ mod tests {
     /// Offer a resumable PSK at `index` (preceded by unknown identities) along with an
     /// early data request, returning the selected PSK index and whether early data was accepted.
     fn resume_with_early_data(index: usize) -> (Option<u16>, bool) {
-        // ensures X25519 is offered irrespective of cfg(feature = "fips"), to match
+        // ensures X25519 is offered irrespective of cfg(rustls_feature = "fips"), to match
         // `minimal_client_hello()`
         let provider = CryptoProvider {
             kx_groups: vec![super::provider::kx_group::X25519],
@@ -442,18 +436,15 @@ mod tests {
         let HandshakePayload::ClientHello(ch) = &mut hmp.0 else {
             unreachable!();
         };
-        ch.preshared_key_offer
-            .as_mut()
-            .unwrap()
-            .binders[index] = PresharedKeyBinder::from(binder.as_ref().to_vec());
+        ch.preshared_key_offer.as_mut().unwrap().binders[index] =
+            PresharedKeyBinder::from(binder.as_ref().to_vec());
 
         let ch = Message {
             version: ProtocolVersion::TLSv1_3,
             payload: MessagePayload::handshake(hmp),
         };
         let mut conn = ServerConnection::new(config.into()).unwrap();
-        conn.read_tls(&mut ch.into_wire_bytes().as_slice())
-            .unwrap();
+        conn.read_tls(&mut ch.into_wire_bytes().as_slice()).unwrap();
         conn.process_new_packets().unwrap();
 
         let mut flight = vec![];
@@ -507,10 +498,7 @@ mod tests {
             .load_private_key(server_key())
             .unwrap();
         let public_key_as_cert = vec![CertificateDer::from(
-            key.public_key()
-                .unwrap()
-                .as_ref()
-                .to_vec(),
+            key.public_key().unwrap().as_ref().to_vec(),
         )];
         CertifiedKey::new(public_key_as_cert, key)
     }
@@ -560,7 +548,7 @@ mod tests {
         fn complete(
             self: Box<Self>,
             _peer_pub_key: &[u8],
-        ) -> Result<crate::crypto::SharedSecret, Error> {
+        ) -> Result<crate::tls::rustls::crypto::SharedSecret, Error> {
             todo!()
         }
 

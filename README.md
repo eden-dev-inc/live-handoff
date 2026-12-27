@@ -2,38 +2,39 @@
 
 **A/B deploy Rust services on live TCP connections.** Route selected requests to a second build, observe what happens, then promote or roll back. A slow client can finish on the original build while another client tries the new one.
 
-Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.com/eden-dev-inc/live-handoff/blob/main/LICENSE) · [0.4.4 on crates.io](https://crates.io/crates/live-handoff/0.4.4)
+Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.com/eden-dev-inc/live-handoff/blob/main/LICENSE) · [crates.io](https://crates.io/crates/live-handoff)
 
 [Deploy and roll back](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/deploy.md) · [Measured latency](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) · [TCP policies](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md) · [Memory limits](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/memory.md) · [Recovery](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/recovery.md)
 
 Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md)** to change handlers at request boundaries. The original process keeps the sockets and controls application effects. Use **[TCP handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md)** to move one server connection or one proxy pair to a cooperating replacement process. Your application defines safe stopping points and rebuilds process-local state.
 
-**TLS termination** is available in the `0.5.0` source candidate. Use [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) to move an enrolled TLS 1.3 server or client connection between workers. This requires mutual authentication, compatible builds and a trusted supervisor. The published 0.4.4 crate supports plain TCP and opaque relays.
+**TLS termination** is opt-in. Version `0.6.0` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
 
-Compare [client waits and per-socket pauses](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results-from-the-050-candidate) at 1, 256 and 4,096 open connections. With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. The [optional telemetry integration](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) times the pause from parking a socket until its owner can serve again. Promotion includes the required wait for A to exit.
+Compare the 0.5.0 test builds’ [client waits and per-socket pauses](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results-from-the-050-candidate) at 1, 256 and 4,096 open connections. With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. The [optional telemetry integration](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) times the pause from parking a socket until its owner can serve again. Promotion includes the required wait for A to exit.
 
 ## Add it to a service
 
-For the published version, add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
+Add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.4.4" }
+live-handoff = { version = "=0.6.0" }
 ```
 
 Run `cargo check` and import the crate as `live_handoff`. Keep your application's `Cargo.lock` with the build. To try a local change, follow [Install from source](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source).
 
 | To add | Cargo feature | What the host provides |
 | --- | --- | --- |
+| [TLS 1.3 handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) | `tls` | Mutual authentication, approved workers and a supervisor |
 | [Retained cache](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/cache.md) | `shardmap` | Compatible mapped state and a recovery plan |
 | [Metrics](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md) | `telemetry` | A fast-telemetry runtime and exporter |
 | [Structured events](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/logging.md) | `logging` | An Eden Logger writer and a bounded queue. Includes metrics. |
 
-These features are optional in 0.4.4. For example, add `, features = ["logging", "shardmap"]` after the version string to enable all three. The default build has no TLS, logger, metrics runtime or cache dependency.
+TCP works with no features. To add TLS, run `cargo add live-handoff@=0.6.0 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
 
 ## Try it locally
 
-Run the two-build canary on Linux x86-64 with Rust and Cargo, Git, Bash, GNU coreutils, Python 3.12 and a C toolchain and CMake for building the workspace packages. Cargo downloads dependencies from crates.io. The example uses loopback TCP. You can run it as an ordinary user without a running service.
+Run the two-build canary on Linux x86-64 with Rust and Cargo, Git, Bash, GNU coreutils, Python 3.12, a C toolchain and CMake. Cargo downloads dependencies from crates.io. The example uses loopback TCP. You can run it as an ordinary user without a running service.
 
 ```sh
 git clone https://github.com/eden-dev-inc/live-handoff.git
@@ -71,7 +72,7 @@ Choose how to handle existing connections before starting an upgrade. See the [p
 
 | Situation | Selection |
 | --- | --- |
-| Keep a mutually authenticated TLS endpoint enrolled before the handshake | [`tls` in the source candidate](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) |
+| Keep a mutually authenticated TLS endpoint enrolled before the handshake | [`tls` feature](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) |
 | Keep one server stream or both legs of one byte proxy | `Connections::handoff()` |
 | Let finite requests finish, abort on timeout | `Connections::drain(Duration::from_secs(30))` |
 | Force only the connections left at the deadline | `Connections::drain(limit).on_timeout(Timeout::RecycleRemaining)` |
@@ -135,11 +136,12 @@ bash scripts/verify-package.sh
 
 ## Compatibility
 
-| Component | Supported in 0.4.4 | Plan for other cases |
+| Component | Supported in 0.6.0 | Plan for other cases |
 | --- | --- | --- |
 | Platform | Same-host Linux x86-64, Rust 1.93.0, IPv4 TCP | Qualify a separate pair before expanding the profile |
 | Application builds | Independently built A and B with a common profile, wire version and agreed safe point | Refuse incompatible handoff or drain into a new connection |
 | Handoff | One server flow or proxy pair, an optional listener and up to 16 KiB each of unread and pending bytes per leg | Drain or recycle if the state cannot be represented |
+| TLS feature | One enrolled TLS 1.3 client or server per handoff, including bounded queues | Use an opaque relay or drain unenrolled connections |
 | Drain and recycle | A tracked set and one listener moved to B | Coordinate every worker before proceeding |
 | Progressive rollout | One request at a time per connection, multiple connections, two compatible handlers and A as sole owner until promotion | Supply trusted groups, dispatch, deadlines and final ownership confirmation in the host |
 | Cache feature | ShardMap 0.12.1, retained Format 5, matching limits and available virtual address range. The example uses one exact engine across two application builds. | Refuse a different profile before commit. Qualify any engine pair separately. |
@@ -149,7 +151,7 @@ bash scripts/verify-package.sh
 
 When the host loses a transfer reply, a late cancellation must never reopen the old worker. The [Anneal and Lean guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) shows how to reproduce the proof for all 12 inputs to the pending-transfer decision and how a deliberately unsafe rollback fails it. The host still has to authenticate reports and establish exclusive ownership. This check covers the rollout decision function only.
 
-The [TLS ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/tls/README.md) covers a separate decision shared by the client and server. A replacement needs an explicit commit, evidence of source exit and a fresh authorization check before installing connection state. The model explains why a failed commit attempt cannot authorize the old worker to resume. The 0.5.0 package includes the TLS proof sources. Building or running the service requires neither Anneal nor Lean.
+The [TLS ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/tls/README.md) covers a separate decision shared by the client and server. A replacement needs an explicit commit, evidence of source exit and a fresh authorization check before installing connection state. The model explains why a failed commit attempt cannot authorize the old worker to resume. The archive contains both proofs and the Rust source they check. Building or running the service requires neither Anneal nor Lean.
 
 ## Limits and recovery
 

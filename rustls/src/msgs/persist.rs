@@ -4,19 +4,19 @@ use core::{cmp, fmt};
 use pki_types::{DnsName, UnixTime};
 use zeroize::Zeroizing;
 
-use crate::client::ResolvesClientCert;
-use crate::enums::{CipherSuite, ProtocolVersion};
-use crate::error::InvalidMessage;
-use crate::msgs::base::{MaybeEmpty, PayloadU8, PayloadU16};
-use crate::msgs::codec::{Codec, Reader};
-#[cfg(feature = "tls12")]
-use crate::msgs::handshake::SessionId;
-use crate::msgs::handshake::{CertificateChain, ProtocolName};
-use crate::sync::{Arc, Weak};
-#[cfg(feature = "tls12")]
-use crate::tls12::Tls12CipherSuite;
-use crate::tls13::Tls13CipherSuite;
-use crate::verify::ServerCertVerifier;
+use crate::tls::rustls::client::ResolvesClientCert;
+use crate::tls::rustls::enums::{CipherSuite, ProtocolVersion};
+use crate::tls::rustls::error::InvalidMessage;
+use crate::tls::rustls::msgs::base::{MaybeEmpty, PayloadU8, PayloadU16};
+use crate::tls::rustls::msgs::codec::{Codec, Reader};
+#[cfg(rustls_feature = "tls12")]
+use crate::tls::rustls::msgs::handshake::SessionId;
+use crate::tls::rustls::msgs::handshake::{CertificateChain, ProtocolName};
+use crate::tls::rustls::sync::{Arc, Weak};
+#[cfg(rustls_feature = "tls12")]
+use crate::tls::rustls::tls12::Tls12CipherSuite;
+use crate::tls::rustls::tls13::Tls13CipherSuite;
+use crate::tls::rustls::verify::ServerCertVerifier;
 
 pub(crate) struct Retrieved<T> {
     pub(crate) value: T,
@@ -57,9 +57,7 @@ impl<T: core::ops::Deref<Target = ClientSessionCommon>> Retrieved<T> {
     pub(crate) fn has_expired(&self) -> bool {
         let common = &*self.value;
         common.lifetime_secs != 0
-            && common
-                .epoch
-                .saturating_add(u64::from(common.lifetime_secs))
+            && common.epoch.saturating_add(u64::from(common.lifetime_secs))
                 < self.retrieved_at.as_secs()
     }
 }
@@ -169,18 +167,18 @@ impl fmt::Debug for Tls13ClientSessionValue {
 
 #[derive(Debug, Clone)]
 pub struct Tls12ClientSessionValue {
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     suite: &'static Tls12CipherSuite,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub(crate) session_id: SessionId,
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     extended_ms: bool,
     #[doc(hidden)]
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub(crate) common: ClientSessionCommon,
 }
 
-#[cfg(feature = "tls12")]
+#[cfg(rustls_feature = "tls12")]
 impl Tls12ClientSessionValue {
     pub(crate) fn new(
         suite: &'static Tls12CipherSuite,
@@ -229,7 +227,7 @@ impl Tls12ClientSessionValue {
     }
 }
 
-#[cfg(feature = "tls12")]
+#[cfg(rustls_feature = "tls12")]
 impl core::ops::Deref for Tls12ClientSessionValue {
     type Target = ClientSessionCommon;
 
@@ -284,11 +282,13 @@ impl ClientSessionCommon {
         match (same_verifier, same_creds) {
             (true, true) => true,
             (false, _) => {
-                crate::log::trace!("resumption not allowed between different ServerCertVerifiers");
+                crate::tls::rustls::log::trace!(
+                    "resumption not allowed between different ServerCertVerifiers"
+                );
                 false
             }
             (_, _) => {
-                crate::log::trace!(
+                crate::tls::rustls::log::trace!(
                     "resumption not allowed between different ResolvesClientCert values"
                 );
                 false
@@ -411,8 +411,7 @@ impl Codec<'_> for ServerSessionValue {
         }
         self.application_data.encode(bytes);
         self.creation_time_sec.encode(bytes);
-        self.age_obfuscation_offset
-            .encode(bytes);
+        self.age_obfuscation_offset.encode(bytes);
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
@@ -492,7 +491,7 @@ impl ServerSessionValue {
         }
     }
 
-    #[cfg(feature = "tls12")]
+    #[cfg(rustls_feature = "tls12")]
     pub(crate) fn set_extended_ms_used(&mut self) {
         self.extended_ms = true;
     }
@@ -503,10 +502,8 @@ impl ServerSessionValue {
         time_now: UnixTime,
     ) -> Self {
         let client_age_ms = obfuscated_client_age_ms.wrapping_sub(self.age_obfuscation_offset);
-        let server_age_ms = (time_now
-            .as_secs()
-            .saturating_sub(self.creation_time_sec) as u32)
-            .saturating_mul(1000);
+        let server_age_ms =
+            (time_now.as_secs().saturating_sub(self.creation_time_sec) as u32).saturating_mul(1000);
 
         let age_difference = server_age_ms.abs_diff(client_age_ms);
 
@@ -519,11 +516,11 @@ impl ServerSessionValue {
     }
 }
 
-#[cfg(test)]
+#[cfg(rustls_test)]
 mod tests {
     use super::*;
 
-    #[cfg(feature = "std")] // for UnixTime::now
+    #[cfg(rustls_feature = "std")] // for UnixTime::now
     #[test]
     fn serversessionvalue_is_debug() {
         use std::{format, println, vec};

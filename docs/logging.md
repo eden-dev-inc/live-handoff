@@ -2,7 +2,7 @@
 
 Enable `logging` to get [fast-telemetry metrics](telemetry.md) and structured events from the same decisions. One direct dependency is enough. The default and cache-only builds omit both integrations. A metrics-only application can still use `telemetry` without a logger.
 
-For TLS in the source candidate, pass the **logging-enabled** handle to the [local TLS profile](telemetry.md#tls-worker-steps) on each side. Codes `LH100` and `LH101` report a completed or failed step with its duration. For example, `LH101` with `tls_server_await_commit` can accompany a normal source rollback. An `LH101` for `tls_server_reauthorize` after source exit means the replacement cannot serve. Use the supervisor's ownership decision for recovery. A full queue increments the rejection counter and discards that log record without retrying the operation.
+For TLS handoff, pass the **logging-enabled** handle to the [local TLS profile](telemetry.md#tls-worker-steps) on each side. Codes `LH100` and `LH101` report a completed or failed step with its duration. For example, `LH101` with `tls_server_await_commit` can accompany a normal source rollback. An `LH101` for `tls_server_reauthorize` after source exit means the replacement cannot serve. Use the supervisor's ownership decision for recovery. A full queue increments the rejection counter and discards that log record without retrying the operation.
 
 A `tls_server_preflight` record describes live control setup. `tls_server_promote_pause` or `tls_server_rollback_pause` reports one completed pause supplied by the host. `tls_server_refused_pause` records successful recovery after a refusal. `LH101` with `tls_server_failed_attempt` records time to failure with no confirmed owner. `tls_server_cleanup` covers deferred work. Outbound steps have the `tls_client_` prefix. Setup failure alone has no pause record. The [host reporting example](telemetry.md#tls-worker-steps) explains the clock and dispatch boundaries.
 
@@ -12,7 +12,7 @@ Enable structured events on the dependency in your application's `Cargo.toml`. A
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.4.4", features = ["logging"] }
+live-handoff = { version = "=0.6.0", features = ["logging"] }
 ```
 
 The host chooses its writer at startup. If it has already configured Eden Logger, keep that configuration. Register a single metric group per runtime. Use the **returned** handle for the rollout, TCP upgrade and reception APIs. An existing controller keeps its original settings.

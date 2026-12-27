@@ -3,7 +3,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::crypto::SecureRandom;
+use crate::tls::rustls::crypto::SecureRandom;
 
 /// Make a [`Vec<u8>`] of the given size containing random material.
 pub(crate) fn random_vec(
