@@ -44,7 +44,7 @@ The `live-` cases run those seven scenarios again with split preparation. The su
 
 Two more cases exercise the limits of early setup. In `live-misbound` the grant and B's dormant socket agree with each other but differ from A's live endpoint. A rejects the switch at the boundary and resumes. In `live-declined` B rejects the policy before authentication completes. A never parks and keeps serving.
 
-The deliberate hold tests ownership. Do not use this example as a downtime benchmark. Its local test authority and fixed workload are only for demonstration. The [existing measurements](latency.md) identify the separate workloads they cover.
+The deliberate hold tests ownership. Its duration is artificial. Use the [timing guide](latency.md) to measure a real pause.
 
 Run [the continuous traffic comparison](tls-measurements.md) to measure pauses separately. The packaged checks repeat all 16 scenarios per role with [metrics](telemetry.md#tls-worker-steps), [logging](logging.md) and a saturated log queue. Each run checks the same socket, reply order and owner. The logging check reconciles each measured duration and result with the corresponding record.
 

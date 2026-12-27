@@ -6,6 +6,8 @@
 
 Install a single `live-handoff` dependency for TCP, rollout and optional TLS. The crate includes the reviewed rustls source, notices and both Anneal and Lean verification guides. Enable `tls` to compile the embedded module. The default TCP graph still excludes the TLS provider.
 
+The [benchmark data](docs/tls-measurements.md#results) now covers only the bundled TLS build. Compare promotion, rollback and steady traffic at 256 and 4,096 open connections, including delayed requests at 256.
+
 **Migration.** Remove the separate TLS dependency and any Cargo patch. Continue importing configuration types from `live_handoff::tls::rustls`. These types now belong to Live Handoff. Rebuild applications that passed types from a separately compiled fork across their API boundary. See the [migration guide](docs/tls.md#enable-tls).
 
 ## Withdrawn registry versions
