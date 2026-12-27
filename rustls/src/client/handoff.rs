@@ -150,7 +150,7 @@ impl Profile {
         authentication: ServerConfig,
         grant: Grant,
     ) -> Result<Preflight, Error> {
-        self.measurements.setup(Setup::Preflight, || {
+        Preflight::begin(&self.measurements, grant, |grant| {
             grant.connection.remaining()?;
             if grant.connection.policy != self.policy
                 || grant.connection.socket_cookie == 0
@@ -159,9 +159,7 @@ impl Profile {
             {
                 return Err(Error::Unauthorized);
             }
-            let channel =
-                Channel::source(control, authentication, &grant.connection, grant.role())?;
-            Ok(Preflight { grant, channel })
+            Channel::source(control, authentication, &grant.connection, grant.role())
         })
     }
 

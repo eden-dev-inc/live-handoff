@@ -73,7 +73,7 @@ Use [live preparation](tls.md#authenticate-while-serving) to keep serving while 
 
 ## Inputs and data
 
-On 27 December 2026 we ran two sets of trials on Linux x86-64 loopback. Each set used a fresh pair of release builds of the same [0.6.0 source](https://github.com/eden-dev-inc/live-handoff/commit/24b8a0f27bfe6c4a0e68cc4dcf639035680a501b). The measured package was 618,554 bytes with SHA-256 `37ae9ad13e76fd1497bd19eb2d5413d89f72f79e9a1d598ef5ff6cbf19ec8dba`. That digest identifies the archive **before** these results and the documentation check were added. The library, worker and measurement driver are unchanged.
+On 27 December 2026 we ran two sets of trials on Linux x86-64 loopback. Each set used a fresh pair of release builds of the same [0.6.0 source](https://github.com/eden-dev-inc/live-handoff/commit/24b8a0f27bfe6c4a0e68cc4dcf639035680a501b). The measured package was 618,554 bytes with SHA-256 `37ae9ad13e76fd1497bd19eb2d5413d89f72f79e9a1d598ef5ff6cbf19ec8dba`. That digest identifies the archive **before** these results and the documentation check were added. Later revisions changed the worker decision code. These observations describe that measured build. Repeat the trials with your own pair before setting a latency budget.
 
 Each run had two physical cores (four hardware threads) on an AMD Ryzen 9 3950X and a 4,800 MiB memory limit. Workers used Rust 1.93.0 with TLS and telemetry enabled and logging disabled. The peer used Python 3.12.3 and OpenSSL 3.0.13. The following JSON Lines files contain one metadata record with both executable digests followed by every trial in that set.
 

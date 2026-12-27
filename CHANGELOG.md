@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.1
+
+The [TLS ownership proof](verification/tls/README.md) now checks the Rust actions for both workers. Setup leaves the endpoint live. Only a prepared owner can roll back. Once the source releases it, a failed send cannot return it to service. The client and server APIs are unchanged. [PR #7](https://github.com/eden-dev-inc/live-handoff/pull/7)
+
 ### 0.6.0
 
 Install a single `live-handoff` dependency for TCP, rollout and optional TLS. The crate includes the reviewed rustls source, notices and both Anneal and Lean verification guides. Enable `tls` to compile the embedded module. The default TCP graph still excludes the TLS provider.
