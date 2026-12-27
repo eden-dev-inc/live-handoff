@@ -23,6 +23,7 @@ jobs:
       - name: Check rollout and TLS source pins (no proof run)
         run: |
           python3 -IB verification/confirmation/verify.py --check-source
+          python3 -IB verification/routing/verify.py --check-source
           python3 -IB verification/tls/verify.py --check-source
       - name: Check the standalone crate
         run: |

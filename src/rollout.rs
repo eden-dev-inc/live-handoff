@@ -12,6 +12,7 @@
 
 mod confirmation;
 mod health;
+mod routing;
 #[cfg(test)]
 mod tests;
 use confirmation::Decision;
@@ -296,33 +297,50 @@ impl State {
         }
     }
 
-    fn selected(&self, client: &Client) -> bool {
-        client.by_id
-            || client.bucket < self.percent
-            || client
+    // Preview computes the next boundary without changing the current request.
+    // Only admission passes the actual busy flag.
+    fn route(
+        &self,
+        client: &Client,
+        busy: bool,
+        preview: Option<(ConnectionId, &Wave)>,
+    ) -> Result<Handler, Refusal> {
+        use routing::{Action, Mode};
+        let mode = match (preview, self.phase) {
+            (Some(_), _) | (_, Phase::Rolling) => Mode::Rolling,
+            (_, Phase::Ready | Phase::RolledBack | Phase::Expired) => Mode::Source,
+            (_, Phase::Paused) => Mode::Paused,
+            _ => Mode::Closed,
+        };
+        let mut by_id = client.by_id;
+        let mut in_bucket = client.bucket < self.percent;
+        let mut in_group = false;
+        if let Some((id, wave)) = preview {
+            match wave {
+                Wave::BlueGreen => in_bucket = true,
+                Wave::Canary(n) => in_bucket |= client.bucket < *n,
+                Wave::Group(group) => in_group = client.group == Some(*group),
+                Wave::Connections(ids) => by_id |= ids.contains(&id),
+            }
+        }
+        // Preserve the short circuit before looking up group membership.
+        if !busy && matches!(mode, Mode::Rolling) && !by_id && !in_bucket && !in_group {
+            in_group = client
                 .group
-                .is_some_and(|group| self.groups.contains(&group))
-    }
-
-    fn next(&self, client: &Client) -> Option<Handler> {
-        match self.phase {
-            Phase::Ready | Phase::RolledBack | Phase::Expired => Some(Handler::Source),
-            Phase::Paused => Some(client.current),
-            Phase::Rolling => Some(if self.selected(client) {
-                Handler::Candidate
-            } else {
-                Handler::Source
-            }),
-            _ => None,
+                .is_some_and(|group| self.groups.contains(&group));
+        }
+        match routing::decide(mode, busy, by_id, in_bucket, in_group) {
+            Action::Busy => Err(Refusal::InFlight),
+            Action::Closed => Err(Refusal::Phase(self.phase)),
+            Action::Source => Ok(Handler::Source),
+            Action::Keep => Ok(client.current),
+            Action::Candidate => Ok(Handler::Candidate),
         }
     }
 
     fn admit(&self, id: ConnectionId) -> Result<Handler, Refusal> {
         let client = self.clients.get(&id).ok_or(Refusal::Disconnected)?;
-        if client.busy {
-            return Err(Refusal::InFlight);
-        }
-        self.next(client).ok_or(Refusal::Phase(self.phase))
+        self.route(client, client.busy, None)
     }
 
     fn selectable(&self, wave: &Wave) -> Result<(), Refusal> {
@@ -343,21 +361,7 @@ impl State {
         self.clients
             .iter()
             .map(|(&id, client)| {
-                let next = if let Some(wave) = wave {
-                    let joins = match wave {
-                        Wave::BlueGreen => true,
-                        Wave::Canary(n) => client.bucket < *n,
-                        Wave::Group(group) => client.group == Some(*group),
-                        Wave::Connections(ids) => ids.contains(&id),
-                    };
-                    Some(if self.selected(client) || joins {
-                        Handler::Candidate
-                    } else {
-                        Handler::Source
-                    })
-                } else {
-                    self.next(client)
-                };
+                let next = self.route(client, false, wave.map(|w| (id, w))).ok();
                 Assignment {
                     id,
                     group: client.group,

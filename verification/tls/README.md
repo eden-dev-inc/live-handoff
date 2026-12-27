@@ -48,10 +48,11 @@ Expect `selected_unit_verified` in `receipt.json`. The checker requires the sele
 
 ## Run from a packaged release
 
-The archive contains the embedded Rust sources, both specifications and their checkers. Verify the checksum before unpacking it into an empty directory. Use the tools above. From the unpacked package root, run each proof with a new output directory.
+The archive contains the embedded Rust sources, the specifications and their checkers. Verify the checksum before unpacking it into an empty directory. Use the tools above. From the unpacked package root, run each proof with a new output directory.
 
 ```sh
 python3 -IB verification/tls/verify.py --output "$review/packaged-tls"
+python3 -IB verification/routing/verify.py --output "$review/packaged-routing"
 python3 -IB verification/confirmation/verify.py --output "$review/packaged-rollout"
 ```
 
