@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.4
+
+The [queue limits](verification/limits/README.md) and [write progress](verification/progress/README.md) checks now have proofs over unsigned byte counts. The packaged TLS tests use fresh local identities to exercise partial records, short writes, pending updates and refusals. [PR #10](https://github.com/eden-dev-inc/live-handoff/pull/10)
+
 ### 0.6.3
 
 The [final transfer checks](verification/promotion/README.md) cover sealing, draining, operation identity and confirmation. Once a transfer is uncertain, a reply for a different operation cannot resolve it. Only a matching successor report can finish that handoff. [PR #9](https://github.com/eden-dev-inc/live-handoff/pull/9)

@@ -27,7 +27,7 @@ pub(crate) mod buffers;
 mod channel;
 pub use buffers::BufferSizes;
 pub(crate) mod state;
-#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
+#[cfg(test)]
 pub(crate) mod test;
 
 pub(crate) use channel::{Channel, TransportKey, cookie, digest};
@@ -39,7 +39,7 @@ pub(crate) struct TransferBuffer<const N: usize>(pub(crate) [u8; N]);
 impl<const N: usize> Drop for TransferBuffer<N> {
     fn drop(&mut self) {
         self.0.zeroize();
-        #[cfg(all(rustls_test, not(rustls_feature = "fips")))]
+        #[cfg(test)]
         {
             assert!(self.0.iter().all(|byte| *byte == 0));
             CLEARED.with(|count| count.set(count.get() + 1));
@@ -47,7 +47,7 @@ impl<const N: usize> Drop for TransferBuffer<N> {
     }
 }
 
-#[cfg(all(rustls_test, not(rustls_feature = "fips")))]
+#[cfg(test)]
 std::thread_local! {
     pub(crate) static CLEARED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }

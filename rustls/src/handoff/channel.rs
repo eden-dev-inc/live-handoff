@@ -164,7 +164,7 @@ impl Write for Timed {
 pub(crate) struct TransportKey(RandomizedNonceKey);
 
 impl TransportKey {
-    #[cfg(all(rustls_test, not(rustls_feature = "fips")))]
+    #[cfg(test)]
     pub(crate) fn for_test() -> Self {
         let mut key = TransferBuffer([0u8; 32]);
         aws_lc_rs::rand::fill(&mut key.0).expect("random");

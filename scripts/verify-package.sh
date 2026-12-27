@@ -98,6 +98,12 @@ expected = {
     "src/rollout/promotion.rs", "verification/promotion/README.md", "verification/promotion/verify.py",
     "verification/promotion/Spec.lean", "verification/promotion/Proof.lean",
     "verification/promotion/request.json", "verification/promotion/sources.json",
+    "verification/limits/README.md", "verification/limits/verify.py",
+    "verification/limits/Spec.lean", "verification/limits/Proof.lean",
+    "verification/limits/request.json", "verification/limits/sources.json",
+    "verification/progress/README.md", "verification/progress/verify.py",
+    "verification/progress/Spec.lean", "verification/progress/Proof.lean",
+    "verification/progress/request.json", "verification/progress/sources.json",
     "verification/anneal.py", "verification/tls/README.md", "verification/tls/verify.py",
     "verification/tls/Spec.lean", "verification/tls/Proof.lean",
     "verification/tls/request.json", "verification/tls/sources.json",
@@ -216,9 +222,38 @@ for dep in manifest["dependencies"].values():
 print(len(entries), "verified package files")
 PY
 
-for proof in confirmation routing identity promotion tls; do
+for proof in confirmation routing identity promotion limits progress tls; do
     python3 -IB "$stage/$name/verification/$proof/verify.py" --check-source
 done
+
+if [[ "$scope" == full || "$scope" == tls ]]; then
+    # Build the embedded tests from the untouched archive. Check individual
+    # outcomes so an accidentally disabled module cannot yield a green run.
+    cargo test --locked --offline --lib --features tls \
+        --manifest-path "$stage/$name/Cargo.toml" --target-dir "$stage/test-target" \
+        -- handoff:: --test-threads=1 --format pretty --color never | tee "$stage/handoff-tests"
+    python3 -IB - "$stage/handoff-tests" <<'PY'
+from pathlib import Path
+import sys
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+cases = (
+    "client::handoff::test::client_retains_per_connection_limits_and_clears_transfer_buffers",
+    "handoff::buffers::test::bounded_envelope_rejects_oversize_counts_before_reserving",
+    "handoff::buffers::test::inclusive_maximum_round_trips_and_an_extra_byte_refuses",
+    "handoff::buffers::test::only_a_proper_prefix_of_a_supported_record_qualifies",
+    "handoff::buffers::test::protects_exact_cursors_and_leaves_the_original_untouched",
+    "handoff::buffers::test::refuses_over_budget_and_incomplete_or_ambiguous_input",
+    "handoff::buffers::test::update_policy_preserves_legacy_bounds_and_rejects_ambiguous_progress",
+    "server::handoff::test::a_short_write_retains_only_the_unsent_update_suffix",
+    "server::handoff::test::damaged_or_incompatible_transfers_leave_the_source_intact",
+)
+for case in cases:
+    if lines.count(f"test tls::rustls::{case} ... ok") != 1:
+        raise SystemExit(f"Missing or repeated embedded test: {case}")
+print("Verified", len(cases), "embedded TLS regression tests from the archive")
+PY
+fi
 
 dependency="version = \"=$version\""
 if [[ "$origin" == archive ]]; then

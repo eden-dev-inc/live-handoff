@@ -22,7 +22,7 @@ The replacement can serve only after observing a commit and source exit, passing
 
 ## Where the proof stops
 
-Anneal checks one pure function in the embedded module, compiled in isolation. The trace model assumes the worker code dispatches the actions as specified. In particular, a source consumes its owner before sending, rollback consumes the prepared handle, and the receiver starts at the commit check. The model assumes authentic signals for this grant, truthful process observations, correct policy results and a supervisor that prevents competing access. It makes no claim about TLS cryptography, Linux, the compiler, a particular deployed binary, availability or how long the handoff takes.
+This suite checks one pure function in the embedded module, compiled in isolation. Other suites verify the [queue limits](../limits/README.md) and [pending write progress](../progress/README.md). The trace model assumes the worker code dispatches the actions as specified. In particular, a source consumes its owner before sending, rollback consumes the prepared handle, and the receiver starts at the commit check. The model assumes authentic signals for this grant, truthful process observations, correct policy results and a supervisor that prevents competing access. It makes no claim about TLS cryptography, Linux, the compiler, a particular deployed binary, availability or how long the handoff takes.
 
 The model treats setup, offer and send as external results. It allows the receiver to see a signal before the send returns. It does not prove the Rust ownership types, destructor effects, I/O completion, scheduling or deadlines. A crash can stop the trace. If the old worker is gone and the new one cannot serve, the application needs a fresh connection.
 
@@ -52,6 +52,8 @@ The archive contains the embedded Rust sources, the specifications and their che
 
 ```sh
 python3 -IB verification/tls/verify.py --output "$review/packaged-tls"
+python3 -IB verification/progress/verify.py --output "$review/packaged-progress"
+python3 -IB verification/limits/verify.py --output "$review/packaged-limits"
 python3 -IB verification/promotion/verify.py --output "$review/packaged-promotion"
 python3 -IB verification/identity/verify.py --output "$review/packaged-identity"
 python3 -IB verification/routing/verify.py --output "$review/packaged-routing"

@@ -8,7 +8,7 @@ Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.
 
 Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md)** to change handlers at request boundaries. The original process keeps the sockets and controls application effects. Use **[TCP handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md)** to move one server connection or one proxy pair to a cooperating replacement process. Your application defines safe stopping points and rebuilds process-local state.
 
-**TLS termination** is opt-in. Version `0.6.3` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
+**TLS termination** is opt-in. Version `0.6.4` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
 
 With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. [Telemetry](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) measures each socket's pause from parking until its owner can serve again. Promotion includes the wait for A to exit.
 
@@ -18,7 +18,7 @@ Add this dependency to your application's `Cargo.toml`. If you already have a `[
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.3" }
+live-handoff = { version = "=0.6.4" }
 ```
 
 Run `cargo check` and import the crate as `live_handoff`. Keep your application's `Cargo.lock` with the build. To try a local change, follow [Install from source](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source).
@@ -30,7 +30,7 @@ Run `cargo check` and import the crate as `live_handoff`. Keep your application'
 | [Metrics](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md) | `telemetry` | A fast-telemetry runtime and exporter |
 | [Structured events](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/logging.md) | `logging` | An Eden Logger writer and a bounded queue. Includes metrics. |
 
-TCP works with no features. To add TLS, run `cargo add live-handoff@=0.6.3 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
+TCP works with no features. To add TLS, run `cargo add live-handoff@=0.6.4 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
 
 ## Try it locally
 
@@ -43,7 +43,7 @@ git rev-parse HEAD
 bash scripts/verify-package.sh --canary
 ```
 
-For the two-build TLS example, install OpenSSL and run `bash scripts/verify-package.sh --tls`. The example checks both roles against a local peer.
+The TLS tests generate fresh identities using Python and OpenSSL. For the two-build TLS example, install OpenSSL and run `bash scripts/verify-package.sh --tls`. The example checks both roles against a local peer.
 
 The canary check packages this source and builds [two independent applications](https://github.com/eden-dev-inc/live-handoff/blob/main/examples/rollout.rs).
 
@@ -136,7 +136,7 @@ bash scripts/verify-package.sh
 
 ## Compatibility
 
-| Component | Supported in 0.6.3 | Plan for other cases |
+| Component | Supported in 0.6.4 | Plan for other cases |
 | --- | --- | --- |
 | Platform | Same-host Linux x86-64, Rust 1.93.0, IPv4 TCP | Qualify a separate pair before expanding the profile |
 | Application builds | Independently built A and B with a common profile, wire version and agreed safe point | Refuse incompatible handoff or drain into a new connection |
@@ -155,7 +155,7 @@ The [promotion gate](https://github.com/eden-dev-inc/live-handoff/blob/main/veri
 
 When the host loses a transfer reply, a late cancellation must never reopen the old worker. The [Anneal and Lean guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) shows how to reproduce the proof for all 12 inputs to the pending-transfer decision and how a deliberately unsafe rollback fails it. Lean models the resulting states, including repeated reports and fencing. The host must authenticate reports, implement the effects and establish exclusive ownership.
 
-The [TLS ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/tls/README.md) checks all 14 inputs to a decision shared by the client and server. The source can keep serving during preflight, resume after refusal or rollback, and must release the endpoint before signaling commit. A replacement needs an explicit commit, evidence of source exit and a fresh authorization check before installing connection state. The model explains why a failed commit attempt cannot authorize the old worker to resume. The archive contains all proofs and the Rust source they check. Building or running the service requires neither Anneal nor Lean.
+The [TLS ownership proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/tls/README.md) checks all 14 inputs to a decision shared by the client and server. The source can keep serving during preflight, resume after refusal or rollback, and must release the endpoint before signaling commit. A replacement needs an explicit commit, evidence of source exit and a fresh authorization check before installing connection state. The model explains why a failed commit attempt cannot authorize the old worker to resume. Separate proofs check the [queue byte limits](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/limits/README.md) and [output progress](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/progress/README.md) for buffered connections. The archive contains all proofs and the Rust source they check. Building or running the service requires neither Anneal nor Lean.
 
 ## Limits and recovery
 

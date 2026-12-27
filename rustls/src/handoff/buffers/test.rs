@@ -220,6 +220,16 @@ fn update_policy_preserves_legacy_bounds_and_rejects_ambiguous_progress() {
     assert!(BufferPolicy::new(BufferSizes::default(), true).is_err());
     assert!(BufferPolicy::new(BufferSizes::MAX, true).is_ok());
     assert_eq!(UPDATE_SIZE, 27);
+    assert_eq!(
+        [
+            Output::Application,
+            Output::Request,
+            Output::Reply,
+            Output::Unsupported
+        ]
+        .map(|kind| kind as usize),
+        [0, 1, 2, 3]
+    );
     for kind in [Output::Application, Output::Request, Output::Reply] {
         let mut encoded = Vec::new();
         kind.encode(&mut encoded).expect("known type");
@@ -244,4 +254,9 @@ fn update_policy_preserves_legacy_bounds_and_rejects_ambiguous_progress() {
         assert!(!kind.valid(UPDATE_SIZE, 1));
     }
     assert!(!Output::Unsupported.valid(0, 0));
+    assert!(Output::Application.valid(1, u64::MAX));
+    assert!(Output::Reply.valid(UPDATE_SIZE + 1, 0));
+    for kind in [Output::Request, Output::Reply, Output::Unsupported] {
+        assert!(!kind.valid(usize::MAX, u64::MAX));
+    }
 }

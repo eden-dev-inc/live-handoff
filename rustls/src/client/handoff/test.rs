@@ -55,10 +55,10 @@ fn client_retains_per_connection_limits_and_clears_transfer_buffers() {
             operation: [2; 32],
             socket_cookie: original.socket_cookie(),
             policy: [1; 32],
-            client_sha256: digest(&IDENTITY.get_client_chain()[0]),
+            client_sha256: digest(&IDENTITY.client),
             deadline: Instant::now() + Duration::from_secs(5),
         },
-        server_sha256: digest(&IDENTITY.get_chain()[0]),
+        server_sha256: digest(&IDENTITY.server),
     };
     let limits = [2, 0, 1, 0];
     original
