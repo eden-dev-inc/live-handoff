@@ -112,6 +112,7 @@ expected = {
 expected.update({
     "rustls/README.md", "rustls/CHANGELOG.md", "rustls/LICENSE", "rustls/LICENSE-ISC", "rustls/LICENSE-APACHE",
     "rustls/LICENSE-MIT", "rustls/build.rs",
+    "verification/README.md", "verification/release.py", "tests/verification.py",
     "verification/confirmation/README.md", "verification/confirmation/verify.py",
     "verification/confirmation/request.json", "verification/confirmation/sources.json",
     "verification/confirmation/Proof.lean", "verification/confirmation/Spec.lean",
@@ -223,9 +224,8 @@ for dep in manifest["dependencies"].values():
 print(len(entries), "verified package files")
 PY
 
-for proof in confirmation routing identity promotion limits progress tls; do
-    python3 -IB "$stage/$name/verification/$proof/verify.py" --check-source
-done
+python3 -IB "$stage/$name/verification/release.py" --check-source
+python3 -IB "$stage/$name/tests/verification.py"
 
 if [[ "$scope" == full || "$scope" == tls ]]; then
     # Build the embedded tests from the untouched archive. Check individual

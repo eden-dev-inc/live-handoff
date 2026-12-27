@@ -29,10 +29,10 @@ For the default TCP configuration use this entry in the application's manifest. 
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.5" }
+live-handoff = { version = "=0.6.6" }
 ```
 
-Run `cargo check`, then `cargo tree --locked --depth 1`. The only handoff dependency should be `live-handoff v0.6.5`. Record its checksum in the application's lockfile. When upgrading from a two-package checkout, remove any separate fork dependency or patch and import configuration types through `live_handoff::tls::rustls`.
+Run `cargo check`, then `cargo tree --locked --depth 1`. The only handoff dependency should be `live-handoff v0.6.6`. Record its checksum in the application's lockfile. When upgrading from a two-package checkout, remove any separate fork dependency or patch and import configuration types through `live_handoff::tls::rustls`.
 
 ## Install from source
 
@@ -40,7 +40,7 @@ To test a local change, place the [checkout](../README.md#try-it-locally) next t
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.5", path = "../live-handoff" }
+live-handoff = { version = "=0.6.6", path = "../live-handoff" }
 ```
 
 Run these commands in the application directory.
@@ -52,13 +52,13 @@ cargo check
 cargo tree --locked --depth 1
 ```
 
-A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.6.5` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
+A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.6.6` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
 
-For [a verified candidate archive](#reproduce-a-candidate), check its SHA-256 and unpack it beside the application as `../live-handoff-0.6.5`. Use that directory as the dependency path. The embedded TLS code needs no patch.
+For [a verified candidate archive](#reproduce-a-candidate), check its SHA-256 and unpack it beside the application as `../live-handoff-0.6.6`. Use that directory as the dependency path. The embedded TLS code needs no patch.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.5", path = "../live-handoff-0.6.5", features = ["tls"] }
+live-handoff = { version = "=0.6.6", path = "../live-handoff-0.6.6", features = ["tls"] }
 ```
 
 ## Reproduce a candidate
@@ -70,7 +70,7 @@ live-handoff = { version = "=0.6.5", path = "../live-handoff-0.6.5", features = 
 
 For TLS, capture the [continuous traffic runs](tls-measurements.md) separately from the ownership checks. Record the two worker digests, connection count and worker grouping.
 
-Before publishing, [replay all proofs](../verification/tls/README.md#run-from-a-packaged-release) from the exact unpacked archive. CI checks the package contents and the pinned inputs. Full kernel replay is a separate release check.
+Before publishing, [replay the seven proofs and nine deliberate failures](../verification/README.md) from the exact unpacked archive. CI checks the package contents and the pinned inputs. Full kernel replay is a separate release check. Require a fresh, complete result for the merged revision and compare its archive checksum with the review artifact and the dry run. Follow the [deployment checklist](tls.md#deployment-checklist) for each service.
 
 The verification workflow uploads a review archive for pushes to `main` and pull requests from branches in this repository. Fork pull requests run the checks without uploading an archive. For a fork or an expired artifact, reproduce the package locally from the exact reviewed commit using the steps above.
 

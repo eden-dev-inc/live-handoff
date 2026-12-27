@@ -38,7 +38,7 @@ Anneal is [experimental](https://github.com/google/anneal/blob/anneal-v0.2.0-alp
 
 ## Review a change
 
-CI runs `python3 verification/confirmation/verify.py --check-source`. That quick check compares the decision, owner and operation declarations, the fencing and confirmation methods, the identity comparison and the proof inputs with [sources.json](sources.json). A matching digest alone provides no proof. On a mismatch, review the change and its effect on the contract, update only the affected SHA-256 entries, then run the full verification and controller tests. Keep the new receipt with the review.
+CI includes this suite in `python3 -IB verification/release.py --check-source`. The quick check compares the decision, owner and operation declarations, the fencing and confirmation methods, the identity comparison and the proof inputs with [sources.json](sources.json). A matching digest alone provides no proof. On a mismatch, review the change and its effect on the contract, update only the affected SHA-256 entries, then run the full verification and controller tests. Keep the new receipt with the review.
 
 ### Check that a late cancellation is caught
 

@@ -15,10 +15,23 @@ One dependency supplies the host API, the TLS implementation and the worker prot
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.5", features = ["tls"] }
+live-handoff = { version = "=0.6.6", features = ["tls"] }
 ```
 
 Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The [fork](../rustls/README.md) compiles as a module in this crate. When migrating from a two-package build, remove the separate dependency and any Cargo patch. Import the configuration through this module in both workers, then rebuild and qualify the pair before deploying. Types from a separately compiled rustls have a different identity. See [local installation](provenance.md#install-from-source) to try a checkout or a verified archive.
+
+## Deployment checklist
+
+Use these checks for each pair of service builds. Keep the old build available for new connections and for a tested rollback before commit.
+
+- [ ] Match both builds to the reviewed crate digest, feature set and [embedded TLS profile](../rustls/README.md). Require the [full release verification](../verification/README.md) for that digest. Rebuild both workers when changing the profile.
+- [ ] Exercise each role you use on the deployment kernel and supervisor. Require the [supervisor contract](#supervisor-contract), authenticated control peers, a fresh operation and a dormant socket until activation. Drain or recycle any unsupported connection.
+- [ ] Check a real application boundary. Set queue caps and one monotonic deadline for the entire attempt. Bound host callbacks and exit time. Confirm that no other task can drive the same socket.
+- [ ] Exercise preflight under traffic, rollback before commit, revocation, a missing reply, worker loss and late exit. Verify the serving build and the order of replies at the peer. Treat uncertainty after commit as a reason to fence the source. Test fresh connection recovery and reconcile outstanding application writes.
+- [ ] Run a small canary before increasing traffic. Measure the [per-connection pause](tls-measurements.md) separately from preparation, time to first reply, errors and reconnects. Check slow requests and unaffected groups at the intended concurrency. Stop if ownership is unclear, work is lost or duplicated, or the service exceeds its limits.
+- [ ] Keep operational logs free of connection state, credentials and certificate data. Confirm that the supervisor can reap both workers and release all descriptors on every recovery path.
+
+Passing the packaged checks qualifies the documented loopback scenarios. A deployment also depends on its own authorization, deadlines, workload and recovery procedure.
 
 ## Try both roles
 
