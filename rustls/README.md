@@ -26,7 +26,7 @@ The package verifier checks a deterministic digest of the Rust files, sorted by 
 
 ```sh
 (cd rustls && { find src -name '*.rs' -print | LC_ALL=C sort | xargs sha256sum; sha256sum build.rs; } | sha256sum)
-# 56d80952e1a49d42cfc3b910f04d4650d048986b3777656119adf97a4b61588c
+# 3d644115e62dbf622e196fa467ea20252c5becf82a85f6e195be7a51cbde8249
 ```
 
 ## Licenses and reports

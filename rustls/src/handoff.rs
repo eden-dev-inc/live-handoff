@@ -221,9 +221,7 @@ pub(crate) fn supported(suite: SupportedCipherSuite) -> bool {
 pub(crate) fn established(conn: &CommonState) -> bool {
     conn.protocol_version() == Some(ProtocolVersion::TLSv1_3)
         && conn.handshake_kind() == Some(HandshakeKind::Full)
-        && conn
-            .negotiated_cipher_suite()
-            .is_some_and(supported)
+        && conn.negotiated_cipher_suite().is_some_and(supported)
         && !conn.is_handshaking()
 }
 
@@ -322,9 +320,8 @@ impl<T> Prepared<T> {
                 );
                 Resolution::Resumed(self.owner)
             }
-            Decision::Relinquish => Resolution::Released(self.measurements.measure(
-                Phase::Commit,
-                || {
+            Decision::Relinquish => {
+                Resolution::Released(self.measurements.measure(Phase::Commit, || {
                     drop(self.owner);
                     let result = self.channel.commit();
                     match (decide(Check::Signal, result.is_ok()), result) {
@@ -332,8 +329,8 @@ impl<T> Prepared<T> {
                         (Decision::Unconfirmed, Err(reason)) => Err(reason),
                         _ => Err(Error::Invalid),
                     }
-                },
-            )),
+                }))
+            }
             _ => Resolution::Released(Err(Error::Invalid)),
         }
     }
