@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.7.0
+
+[Check an upgrade and return](docs/versions.md) between registry 0.6.6 and the candidate package. The verifier follows one TCP connection and one mutually authenticated TLS connection per role through three round trips. Each move first tests refusal on an incompatible profile. A return starts a fresh process of the earlier build. [PR #14](https://github.com/eden-dev-inc/live-handoff/pull/14)
+
 ### 0.7.0-rc.1
 
 A supervisor can [advance worker groups independently](docs/groups.md) under a fixed limit. A group with an uncertain outcome keeps its slot. Another group can promote or restore its own workers while a slow request stays on the original build. The traffic check exercises both TLS roles with a held request. The [latency report](docs/tls-measurements.md) gives every connection equal weight when comparing request tails. The timing tool defaults to smaller worker groups to reduce the number of sockets waiting for one process to exit. The [admission proof](verification/capacity/README.md) checks both bounds and the release verifier rejects a deliberately enlarged limit. [PR #13](https://github.com/eden-dev-inc/live-handoff/pull/13)

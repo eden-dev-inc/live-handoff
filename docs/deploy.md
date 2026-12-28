@@ -10,6 +10,8 @@ Start in a [clean checkout](../README.md#try-it-locally) on Linux x86-64 with th
 bash scripts/verify-package.sh --canary
 ```
 
+The canary uses two application builds with one library version. For a library upgrade, [check both directions](versions.md) before relying on a live return.
+
 The script packages the library, unpacks it outside its workspace and builds two applications with different version numbers. Compare [the replies](rollout.md#try-a-canary-and-rollback) and [the timing fields](latency.md) with your run. Request 3 completes on B while request 2 is still on A. Request 5 shows that the fast connection stayed on B. After rollback, requests 6 and 7 both use A. There are two TCP connections for all seven replies.
 
 The arrows follow the demo's completion order. Both TCP clients stay connected to A throughout.

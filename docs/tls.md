@@ -15,7 +15,7 @@ One dependency supplies the host API, the TLS implementation and the worker prot
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.7.0-rc.1", features = ["tls"] }
+live-handoff = { version = "=0.7.0", features = ["tls"] }
 ```
 
 Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The [fork](../rustls/README.md) compiles as a module in this crate. When migrating from a two-package build, remove the separate dependency and any Cargo patch. Import the configuration through this module in both workers, then rebuild and qualify the pair before deploying. Types from a separately compiled rustls have a different identity. See [local installation](provenance.md#install-from-source) to try a checkout or a verified archive.
@@ -60,6 +60,8 @@ Two more cases exercise the limits of early setup. In `live-misbound` the grant 
 The deliberate hold tests ownership. Its duration is artificial. Use the [timing guide](latency.md) to measure a real pause.
 
 Run [the continuous traffic comparison](tls-measurements.md) to measure pauses separately. The packaged checks repeat all 16 scenarios per role with [metrics](telemetry.md#tls-worker-steps), [logging](logging.md) and a saturated log queue. Each run checks the same socket, reply order and owner. The logging check reconciles each measured duration and result with the corresponding record.
+
+For an upgrade across library releases, [exercise both directions](versions.md). After commit a return needs a fresh grant and a new process of the earlier build.
 
 ## Interrupted workers
 

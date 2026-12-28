@@ -31,10 +31,10 @@ For the default TCP configuration use this entry in the application's manifest. 
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.7.0-rc.1" }
+live-handoff = { version = "=0.7.0" }
 ```
 
-Run `cargo check`, then `cargo tree --locked --depth 1`. The only handoff dependency should be `live-handoff v0.7.0-rc.1`. Record its checksum in the application's lockfile. When upgrading from a two-package checkout, remove any separate fork dependency or patch and import configuration types through `live_handoff::tls::rustls`.
+Run `cargo check`, then `cargo tree --locked --depth 1`. The only handoff dependency should be `live-handoff v0.7.0`. Record its checksum in the application's lockfile. When upgrading from a two-package checkout, remove any separate fork dependency or patch and import configuration types through `live_handoff::tls::rustls`.
 
 ## Install from source
 
@@ -42,7 +42,7 @@ To test a local change, place the [checkout](../README.md#try-it-locally) next t
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.7.0-rc.1", path = "../live-handoff" }
+live-handoff = { version = "=0.7.0", path = "../live-handoff" }
 ```
 
 Run these commands in the application directory.
@@ -54,13 +54,13 @@ cargo check
 cargo tree --locked --depth 1
 ```
 
-A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.7.0-rc.1` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
+A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.7.0` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
 
-For [a verified candidate archive](#reproduce-a-candidate), check its SHA-256 and unpack it beside the application as `../live-handoff-0.7.0-rc.1`. Use that directory as the dependency path. The embedded TLS code needs no patch.
+For [a verified candidate archive](#reproduce-a-candidate), check its SHA-256 and unpack it beside the application as `../live-handoff-0.7.0`. Use that directory as the dependency path. The embedded TLS code needs no patch.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.7.0-rc.1", path = "../live-handoff-0.7.0-rc.1", features = ["tls"] }
+live-handoff = { version = "=0.7.0", path = "../live-handoff-0.7.0", features = ["tls"] }
 ```
 
 ## Reproduce a candidate
@@ -69,6 +69,8 @@ live-handoff = { version = "=0.7.0-rc.1", path = "../live-handoff-0.7.0-rc.1", f
 2. Run the [contributor checks](../CONTRIBUTING.md) with the default TCP configuration and with all features. `bash scripts/verify-package.sh --canary` builds two applications for a quick walkthrough. Run the full verifier for release evidence.
 3. Inspect the printed archive digest, byte count and revision. Confirm that the two builds have distinct executable hashes and that the demo checks the handler, build and result for every reply. Record [the client and control measurements](latency.md) separately. `bash scripts/verify-package.sh --latency` repeats both examples from two independent builds.
 4. Run `cargo publish --locked --dry-run --registry crates-io`. Keep the verified package and its digest together with the exact revision. A dry run leaves the registry unchanged. Compare any rebuilt package byte for byte.
+
+The full verifier includes the [release pair](versions.md). Keep the directional results for TCP and each TLS role with the exact package and worker digests. The fast canary compares application builds on a single library version.
 
 For TLS, capture the [continuous traffic runs](tls-measurements.md) separately from the ownership checks. Record the two worker digests, connection count and worker grouping.
 
