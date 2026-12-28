@@ -243,6 +243,12 @@ PY
 
 python3 -IB "$stage/$name/verification/release.py" --check-source
 python3 -IB "$stage/$name/tests/verification.py"
+if [[ "$scope" == full || "$scope" == versions ]]; then
+    # These external targets are outside cargo fmt's workspace. Use the
+    # checkout's formatting rules even when the staging directory is not.
+    rustfmt --edition 2024 --check --config-path "$PWD/rustfmt.toml" \
+        "$stage/$name/tests/versions/tcp.rs" "$stage/$name/tests/versions/tls.rs"
+fi
 
 if [[ "$scope" == full || "$scope" == tls ]]; then
     # Build the embedded tests from the untouched archive. Check individual
@@ -431,7 +437,6 @@ path = "../$candidate/tests/versions/tls.rs"
 required-features = ["tls"]
 EOF
             lock_consumer
-            cargo fmt --all --check
             for transport in tcp tls; do
                 flags=()
                 features=""
