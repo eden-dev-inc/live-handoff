@@ -48,6 +48,14 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).digest()
 
 
+def worker_grant(operation, policy, cookie, a, old, b, new):
+    """Approve this socket and policy for exactly one pair of running test workers."""
+    return struct.pack("!32s32sQ32sI32s32sI32s32s32s",
+                       operation, policy, cookie, digest("client.der"),
+                       a.pid, digest(old), digest("source.der"),
+                       b.pid, digest(new), digest("successor.der"), digest("server.der"))
+
+
 # Reuse the same bounded-field, histogram and JSON checks as TCP upgrades.
 metrics = runpy.run_path(str(Path(__file__).with_name("verify-telemetry.py")))
 
@@ -245,11 +253,8 @@ def connection(old, new, role, scenario, mode, source_report, receiver_report, e
         duplicate.close()
         # The supervisor binds both workers to the original socket, identities
         # and policy. Each gets its grant directly over its own inherited channel.
-        grant = struct.pack("!32s32sQ32sI32s32sI32s32s32s",
-                            secrets.token_bytes(32), hashlib.sha256(b"loopback/echo/1").digest(),
-                            cookie, digest("client.der"),
-                            a.pid, digest(old), digest("source.der"),
-                            b.pid, digest(new), digest("successor.der"), digest("server.der"))
+        grant = worker_grant(secrets.token_bytes(32), hashlib.sha256(b"loopback/echo/1").digest(),
+                             cookie, a, old, b, new)
         left.sendall(grant)
         with ctx.wrap_socket(peer, server_side=not inbound, suppress_ragged_eofs=False,
                              server_hostname="localhost" if inbound else None) as stream:

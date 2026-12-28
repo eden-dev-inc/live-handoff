@@ -14,11 +14,12 @@ if [[ "${1:-}" == --tls-latency ]]; then
 else
     case "$#:${1:-}" in
         0:) scope=full ;;
+        1:--versions) scope=versions ;;
         1:--canary) scope=canary ;;
         1:--tls) scope=tls ;;
         1:--latency) scope=latency ;;
         1:--telemetry) scope=telemetry ;;
-        *) echo "usage: $0 [--registry] [--canary|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--registry] [--versions|--canary|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
     esac
 fi
 cd "$(dirname "$0")/.."
@@ -89,7 +90,9 @@ expected = {
     "src/lib.rs", "src/gate.rs", "src/upgrade.rs", "src/wire.rs", "src/flow.rs",
     "examples/server.rs", "examples/proxy.rs", "examples/common/mod.rs",
     "examples/policies.rs", "examples/measure.rs", "tests/upgrade.rs", "tests/tls_traffic.py",
-    "scripts/verify-package.sh", "scripts/verify-telemetry.py",
+    "scripts/verify-package.sh", "scripts/verify-telemetry.py", "docs/versions.md",
+    "tests/versions/tcp.rs", "tests/versions/tls.rs", "tests/versions/exchange.rs",
+    "tests/versions/check.py",
     "examples/common/host.rs", "docs/telemetry.md", "tests/telemetry.rs",
     "src/observe.rs", "src/telemetry.rs", "src/telemetry/logging.rs",
     "docs/logging.md", "tests/logging.rs",
@@ -281,7 +284,7 @@ verify_consumer() {
     local flags=()
     if [[ -n "${2:-}" ]]; then flags=(--features "$2"); fi
     cargo metadata --locked --offline --format-version 1 "${flags[@]}" >resolved.json
-    python3 - "$name" "$1" "${2:-plain}" "$origin" "$package" <<'PY'
+    python3 - "$name" "$1" "${2:-plain}" "$origin" "$package" "${3:-}" <<'PY'
 import hashlib, json, pathlib, sys, tomllib
 data = json.loads(pathlib.Path("resolved.json").read_text())
 app = pathlib.Path.cwd()
@@ -291,7 +294,8 @@ if sys.argv[4] == "archive":
 else:
     lock = tomllib.loads((app / "Cargo.lock").read_text())
     [resolved] = [p for p in lock["package"] if p["name"] == "live-handoff"]
-    if resolved["checksum"] != hashlib.sha256(pathlib.Path(sys.argv[5]).read_bytes()).hexdigest():
+    expected_sha = sys.argv[6] or hashlib.sha256(pathlib.Path(sys.argv[5]).read_bytes()).hexdigest()
+    if resolved["checksum"] != expected_sha:
         raise SystemExit("Published package differs from the local archive")
 local = set()
 tls = []
@@ -325,6 +329,42 @@ if local != expected:
 root = nodes[data["resolve"]["root"]]
 if [d["name"] for d in root["deps"]] != ["live_handoff"]:
     raise SystemExit("Expected live-handoff as the only direct dependency")
+# The release-pair workers identify themselves by their package version.
+# Verify both the direct dependency and the actual files Cargo will compile.
+if sys.argv[2] == "pair":
+    import tarfile
+    label, approved = sys.argv[1], sys.argv[6]
+    version = label.removeprefix("live-handoff-")
+    [lib] = [p for p in data["packages"] if p["name"] == "live-handoff"]
+    [consumer] = [p for p in data["packages"] if p["id"] == root["id"]]
+    if (lib["id"] != root["deps"][0]["pkg"] or lib["version"] != version
+            or consumer["version"] != version):
+        raise SystemExit("Expected exactly the requested library and worker versions")
+    enabled = set(nodes[lib["id"]]["features"])
+    if enabled != ({"default", "tls"} if "tls" in features else {"default"}):
+        raise SystemExit(f"Wrong release-pair features {enabled}")
+    directory = pathlib.Path(lib["manifest_path"]).resolve().parent
+    if sys.argv[4] == "registry":
+        # Cargo's downloaded archive and extracted source share the index ID.
+        source = directory.parents[2] / "cache" / directory.parent.name / f"{label}.crate"
+    else:
+        source = pathlib.Path(sys.argv[5])
+    if directory.name != label or hashlib.sha256(source.read_bytes()).hexdigest() != approved:
+        raise SystemExit(f"Unexpected archive for {label}")
+    files = {p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file()}
+    if sys.argv[4] == "registry":
+        files.discard(".cargo-ok")
+    with tarfile.open(source) as archive:
+        for member in archive:
+            relative = member.name.removeprefix(label + "/")
+            if (not member.isfile() or relative == member.name or relative not in files
+                    or (directory / relative).read_bytes() != archive.extractfile(member).read()):
+                raise SystemExit(f"Worker source differs from {label}")
+            files.remove(relative)
+    if files:
+        raise SystemExit(f"Unexpected files in {label}")
+    transport = "tls" if "tls" in features else "tcp"
+    print(f"Verified {label} {sys.argv[4]} {transport} sha256={approved}")
 if "logging" in features:
     if sorted(logger) != [("eden_logger", "0.1.2", {"sink"}), ("eden_logger_macros", "0.1.0", set())]:
         raise SystemExit(f"Unexpected Eden Logger dependency graph {logger}")
@@ -344,8 +384,65 @@ PY
 }
 
 # Generate applications outside the producer's workspace. Each declares just
-# one dependency. Separate targets prevent reuse of the first binary.
+# one dependency. Keep a separate executable for every build and transport.
 cd "$stage"
+if [[ "$scope" == full || "$scope" == versions ]]; then
+    # Build the same synthetic application against two distinct releases.
+    # The archive has already been checked against the clean checkout.
+    reference=0.6.6
+    for side in a b; do
+        mkdir "pair-$side"
+        (
+            cd "pair-$side"
+            candidate=$name
+            if [[ "$side" == a ]]; then
+                origin=registry
+                version=$reference
+                name=live-handoff-$version
+                dependency="version = \"=$version\""
+                checksum=9d11d65a4cdd6e87025af8d051c73d37db91bc8647da3c499f181ffc4fd886c7
+            else
+                checksum=$(sha256sum "$package" | cut -d' ' -f1)
+            fi
+            cat >Cargo.toml <<EOF
+[package]
+name = "cycle-$side"
+version = "$version"
+edition = "2024"
+rust-version = "1.93"
+[workspace]
+[dependencies]
+live-handoff = { $dependency }
+[features]
+tls = ["live-handoff/tls"]
+[[bin]]
+name = "tcp-$side"
+path = "../$candidate/tests/versions/tcp.rs"
+[[bin]]
+name = "tls-$side"
+path = "../$candidate/tests/versions/tls.rs"
+required-features = ["tls"]
+EOF
+            lock_consumer
+            cargo fmt --all --check
+            for transport in tcp tls; do
+                flags=()
+                features=""
+                if [[ "$transport" == tls ]]; then
+                    features=tls
+                    flags=(--features tls)
+                fi
+                verify_consumer pair "$features" "$checksum"
+                cargo build --locked --offline --release --bin "$transport-$side" \
+                    "${flags[@]}" --target-dir "$stage/tls"
+                cp "$stage/tls/release/$transport-$side" "$transport"
+            done
+        )
+    done
+    timeout 120s python3 -IB "$name/tests/versions/check.py" "$reference" "$version"
+    if [[ "$scope" == versions ]]; then exit 0; fi
+fi
+
 for side in a b; do
     mkdir "$side"
     cp -R "$name/examples" "$side/"

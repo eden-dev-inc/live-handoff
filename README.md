@@ -8,7 +8,7 @@ Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.
 
 Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md)** to change handlers at request boundaries. The original process keeps the sockets and controls application effects. Use **[TCP handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md)** to move one server connection or one proxy pair to a cooperating replacement process. Your application defines safe stopping points and rebuilds process-local state.
 
-**TLS termination** is opt-in. Version `0.7.0-rc.1` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
+**TLS termination** is opt-in. Version `0.7.0` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
 
 With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. [Telemetry](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) measures each socket's pause from parking until its owner can serve again. Promotion includes the wait for A to exit.
 
@@ -22,7 +22,7 @@ Add this dependency to your application's `Cargo.toml`. If you already have a `[
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.7.0-rc.1" }
+live-handoff = { version = "=0.7.0" }
 ```
 
 Run `cargo check` and import the crate as `live_handoff`. Keep your application's `Cargo.lock` with the build. To try a local change, follow [Install from source](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source).
@@ -34,7 +34,7 @@ Run `cargo check` and import the crate as `live_handoff`. Keep your application'
 | [Metrics](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md) | `telemetry` | A fast-telemetry runtime and exporter |
 | [Structured events](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/logging.md) | `logging` | An Eden Logger writer and a bounded queue. Includes metrics. |
 
-TCP works with no features. To add TLS, run `cargo add live-handoff@=0.7.0-rc.1 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
+TCP works with no features. To add TLS, run `cargo add live-handoff@=0.7.0 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
 
 ## Try it locally
 
@@ -48,6 +48,8 @@ bash scripts/verify-package.sh --canary
 ```
 
 The TLS tests generate fresh identities using Python and OpenSSL. For the two-build TLS example, install OpenSSL and run `bash scripts/verify-package.sh --tls`. The example checks both roles against a local peer. The [interruption tests](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#interrupted-workers) show when the original connection survives a worker failure and when the peer must reconnect.
+
+Run `bash scripts/verify-package.sh --versions` to [check both directions](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/versions.md) between registry 0.6.6 and this candidate. The test repeats an upgrade and return on the same connection for TCP and both TLS roles. Every return uses a fresh worker.
 
 The canary check packages this source and builds [two independent applications](https://github.com/eden-dev-inc/live-handoff/blob/main/examples/rollout.rs).
 
@@ -140,7 +142,7 @@ bash scripts/verify-package.sh
 
 ## Compatibility
 
-| Component | Supported in 0.7.0-rc.1 | Plan for other cases |
+| Component | Supported in 0.7.0 | Plan for other cases |
 | --- | --- | --- |
 | Platform | Same-host Linux x86-64, Rust 1.93.0, IPv4 TCP | Qualify a separate pair before expanding the profile |
 | Application builds | Independently built A and B with a common profile, wire version and agreed safe point | Refuse incompatible handoff or drain into a new connection |
