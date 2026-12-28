@@ -161,6 +161,27 @@ fn reject_before_staging_without_affecting_the_owner() {
 }
 
 #[test]
+fn source_work_does_not_retain_a_cancelled_upload() {
+    let f = Fixture::new();
+    let mut c = f.control();
+    c.upload(&true, f.plan, &f.signature, BYTES)
+        .expect("upload");
+    let mut client = c.register(f.plan.id, None).expect("peer");
+    let busy = client.begin().expect("source work");
+    assert_eq!(busy.handler(), Handler::Source);
+    c.rollback(&true, f.plan.id).expect("cancel");
+    assert!(f.empty());
+    assert!(matches!(
+        c.advance(&true, f.plan.id, 0, &Wave::BlueGreen),
+        Err(Error::State)
+    ));
+    busy.finish(Outcome::Success);
+    let next = client.begin().expect("source remains available");
+    assert_eq!(next.handler(), Handler::Source);
+    next.finish(Outcome::Success);
+}
+
+#[test]
 fn exact_bound_tamper_and_live_source() {
     let f = Fixture::new();
     let mut c = f.control();

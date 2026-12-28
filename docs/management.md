@@ -24,7 +24,7 @@ The verifier builds [two applications](../examples/managed.rs) from the packaged
 | 1 | A | An independent acceptor registers the peer and serves it during preparation. |
 | 2 | B, deliberate failure | A 50% canary selects this peer. A failed observation pauses expansion. |
 | 3 | B | The request started before rollback and completes exactly once on B. |
-| 4 | A | The next request on the same socket returns to A. |
+| 4 | A | The source keeps working while the coordinator reaps the old B. A stale advance cannot fence A. |
 | 5 | Fresh B | A new operation selects this connection by its new registration. |
 | 6 | B | After a healthy window the dispatcher enables blue-green. |
 | 7 | B or A | In the first run the same B process answers directly after confirmation. In the second, the host revokes approval just before commitment and A answers after recovering its parked flow. |

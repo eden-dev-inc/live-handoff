@@ -234,8 +234,17 @@ fn run(path: &str, directory: &str, key: &str, sig: &str, revoke: bool) -> Resul
     control.rollback(&Operator, first.id)?;
     assert_eq!(peer.finish(pinned, 3, Some(&mut pipe))?, failed);
     pipe.shutdown(Shutdown::Write)?;
-    assert_eq!(control.status(&Observer, first.id)?.routing.in_flight, 0);
-    assert_eq!(peer.exchange(&mut member, 4, None)?, process::id());
+    // The next A request can stay open while the old B is collected.
+    peer.client.write_all(&[4])?;
+    let source = member.begin()?;
+    assert_eq!(source.handler(), Handler::Source);
+    assert_eq!(control.status(&Observer, first.id)?.routing.in_flight, 1);
+    assert_eq!(pipe.read(&mut [0])?, 0);
+    assert!(matches!(
+        control.advance(&Operator, first.id, 1, &Wave::BlueGreen),
+        Err(Error::State)
+    ));
+    assert_eq!(peer.finish(source, 4, None)?, process::id());
     drop((member, pipe, acceptor));
 
     // A fresh attempt on the same TCP connection. The first child has been reaped.

@@ -233,13 +233,16 @@ impl Attempt {
         }
     }
 
-    // An already admitted request can still be using the candidate after rollback.
+    // Outstanding source traffic must never delay collection of an unused
+    // upload or a candidate whose last pinned exchange has finished.
     fn collect(&mut self) {
         let status = self.routing.status();
         if matches!(
             status.phase,
             Phase::Expired | Phase::RolledBack | Phase::Fenced
-        ) && status.in_flight == 0
+        ) && (!matches!(self.candidate, Candidate::Warm(_))
+            || status.in_flight == 0
+            || !self.routing.candidate_busy())
         {
             self.candidate = Candidate::Empty;
         }
@@ -458,11 +461,11 @@ impl<P: ?Sized> Coordinator<P> {
             if let Candidate::Warm(worker) = &mut a.candidate
                 && matches!(
                     a.routing.status().phase,
-                    Phase::Ready | Phase::Rolling | Phase::Paused
+                    Phase::Ready | Phase::Rolling | Phase::Paused | Phase::Sealed
                 )
                 && !worker.running()?
             {
-                a.routing.fence();
+                a.routing.candidate_exited();
             }
             a.collect();
             Ok(a.snapshot())
@@ -496,15 +499,19 @@ impl<P: ?Sized> Coordinator<P> {
     pub fn advance(&mut self, who: &P, id: u64, expected_wave: u64, wave: &Wave) -> Result<()> {
         self.observer.clone().measure(Step::ManageAdvance, || {
             let a = self.access(who, id, Action::Advance(wave))?;
-            if a.routing.status().wave != expected_wave {
+            let status = a.routing.status();
+            if status.wave != expected_wave {
                 return Err(Error::Stale);
+            }
+            if !matches!(status.phase, Phase::Ready | Phase::Rolling | Phase::Paused) {
+                return Err(Error::State);
             }
             let a = self.current.as_mut().expect("matched attempt");
             let Candidate::Warm(worker) = &mut a.candidate else {
                 return Err(Error::State);
             };
             if !worker.running()? {
-                a.routing.fence();
+                a.routing.candidate_exited();
                 return Err(Error::State);
             }
             a.routing.advance(wave)?;

@@ -372,10 +372,10 @@ def managed():
             [metrics] = re.findall(r"^# BEGIN source\n(.*?)^# END source$", run.stderr, re.M | re.S)
             source = parse(metrics)
             check(source, "requests_total", Counter(source=2 + int(revoke), candidate=4))
-            attempts = dict(manage_upload=4, manage_prepare=2, manage_advance=5,
+            attempts = dict(manage_upload=4, manage_prepare=2, manage_advance=6,
                             manage_inspect=5 if revoke else 6, manage_pause=1,
                             manage_rollback=1 if revoke else 2, manage_promote=1)
-            errors = dict(manage_upload=2, manage_advance=2)
+            errors = dict(manage_upload=2, manage_advance=3)
             if revoke:
                 errors.update(manage_promote=1)
             else:
