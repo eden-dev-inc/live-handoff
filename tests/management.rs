@@ -3,7 +3,7 @@
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use live_handoff::management::{Action, Change, Coordinator, Error, Plan, Policy, Release};
-use live_handoff::rollout::{Handler, Limits, Outcome, Phase, Wave};
+use live_handoff::rollout::{Handler, Limits, Outcome, Phase, Refusal, Wave};
 use std::fs::{self, DirBuilder, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -144,18 +144,16 @@ fn reject_before_staging_without_affecting_the_owner() {
         c.upload(&true, p, &[0; 64], Unread),
         Err(Error::Signature)
     ));
-    assert!(matches!(
-        c.upload(
-            &true,
-            Plan {
-                expires: Instant::now(),
-                ..p
-            },
-            &f.signature,
-            Unread
-        ),
-        Err(Error::Rollout(_))
-    ));
+    for budget in [Duration::ZERO, f.policy.limits.window] {
+        let short = Plan {
+            expires: Instant::now() + budget,
+            ..p
+        };
+        assert!(matches!(
+            c.upload(&true, short, &f.signature, Unread),
+            Err(Error::Rollout(Refusal::Configuration))
+        ));
+    }
     assert!(f.empty());
     assert!(c.history(&true).is_empty());
 }

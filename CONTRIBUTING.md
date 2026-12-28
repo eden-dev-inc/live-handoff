@@ -38,7 +38,7 @@ The source checks compare the reviewed inputs without running Lean. If the Rust 
 
 Explain changes to compatibility or recovery. Avoid new dependencies on the ordinary read and write path. The verification workflow runs on GitHub-hosted Linux with read-only repository access. Pull requests from forks run the checks without uploading a review archive.
 
-Run `bash scripts/verify-package.sh --managed` with OpenSSL 3 to exercise the signed [management API](docs/management.md) from two packaged applications. Review the [admission proof](verification/admission/README.md) before changing how release and attempt numbers are compared.
+Run `bash scripts/verify-package.sh --managed` with OpenSSL 3 to exercise the signed [management API](docs/management.md) from two packaged applications. The 256-connection rollback in the managed and full checks needs room for both ends of each loopback connection. Use a file descriptor limit of at least 1,024. Review the [admission proof](verification/admission/README.md) before changing how release and attempt numbers are compared.
 
 The full verifier includes the [telemetry comparison](docs/telemetry.md). Use `bash scripts/verify-package.sh --telemetry` to reproduce it. Keep the default and cache-only graphs free of fast-telemetry and Eden Logger. Add any new outcome to the packaged comparison and document its event code. Exercise typed sinks, JSON and queue pressure when changing logging.
 

@@ -89,7 +89,7 @@ expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
     "src/management.rs", "src/management/admission.rs", "src/management/artifact.rs",
-    "docs/management.md", "examples/managed.rs", "tests/management.rs",
+    "docs/management.md", "examples/managed.rs", "examples/common/managed_peers.rs", "tests/management.rs",
     "verification/admission/Spec.lean", "verification/admission/Proof.lean",
     "verification/admission/README.md", "verification/admission/verify.py",
     "verification/admission/request.json", "verification/admission/sources.json",

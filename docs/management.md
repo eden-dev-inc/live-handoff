@@ -11,13 +11,13 @@ live-handoff = { version = "=0.8.0", features = ["management"] }
 
 ## Run two builds
 
-From a clean checkout on Linux x86-64 with procfs, the [build prerequisites](../README.md#try-it-locally) and OpenSSL 3, run
+From a clean checkout on Linux x86-64 with procfs, the [build prerequisites](../README.md#try-it-locally), OpenSSL 3 and room for both ends of 256 loopback connections (a limit of 1,024 file descriptors works), run
 
 ```sh
 bash scripts/verify-package.sh --managed
 ```
 
-The verifier builds [two applications](../examples/managed.rs) from the packaged crate. An independent OpenSSL process signs the message for B with a throwaway key. The script removes the private key before running the service. Each scenario uses one loopback TCP connection.
+The verifier builds [two applications](../examples/managed.rs) from the packaged crate. An independent OpenSSL process signs the message for B with a throwaway key. The script removes the private key before running the service. Each of the first two runs uses one loopback TCP connection.
 
 | Request | Reply | What the coordinator checks |
 | --- | --- | --- |
@@ -30,6 +30,12 @@ The verifier builds [two applications](../examples/managed.rs) from the packaged
 | 7 | B or A | In the first run the same B process answers directly after confirmation. In the second, the host revokes approval just before commitment and A answers after recovering its parked flow. |
 
 The first run also forces a failed confirmation query with a zero budget. The source stays closed and rollback fails. A second query reads the matching acknowledgement. This exercises the retry boundary without alleging a lost network packet.
+
+### Roll back with 256 connections open
+
+The [third run](../examples/common/managed_peers.rs) selects every eighth connection by ID. It starts one request on each of 256 sockets before issuing rollback. The 32 already assigned to B finish on that same process. A handles the other 224. Once the last B request finishes, the host collects B while seven A requests are still open. All 256 clients send a second request to A on their original sockets.
+
+The verifier checks 512 ordered replies in each of three modes, with instrumentation off, metrics enabled and structured logs enabled. Dispatch over the example's private channel is serialized. This tests routing and retirement under overlap. It measures neither throughput nor simultaneous transfer of 256 sockets.
 
 ## Connect your admin API
 
@@ -87,6 +93,8 @@ fn start(
     Ok(control)
 }
 ```
+
+At admission, the time remaining until `plan.expires` must exceed `limits.window`. A 30-second grant with the 60-second window above returns `Error::Rollout(Refusal::Configuration)` before reading the executable. Budget time for upload, startup, a full observation window per wave and the transfer. If time runs short, obtain fresh approval for another attempt.
 
 The example uses fixed starting numbers for a single attempt. Supply actual current values and recheck revocation in the callback. The callback may run multiple times during upload, preparation or promotion. Keep it fast and free of side effects.
 

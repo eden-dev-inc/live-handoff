@@ -5,6 +5,8 @@
 #[cfg(feature = "telemetry")]
 #[path = "common/host.rs"]
 pub mod host;
+#[path = "common/managed_peers.rs"]
+mod peers;
 use live_handoff::management::{
     Action, Change, Coordinator, Error, Plan, Policy, Release, candidate_channel,
 };
@@ -146,7 +148,15 @@ fn healthy(control: &mut Coordinator<Role>, id: u64) -> Result<()> {
     Ok(())
 }
 
-fn run(path: &str, directory: &str, key: &str, sig: &str, revoke: bool) -> Result<()> {
+enum Scenario {
+    Promote,
+    Revoke,
+    Peers,
+}
+
+fn run(path: &str, directory: &str, key: &str, sig: &str, scenario: Scenario) -> Result<()> {
+    let revoke = matches!(scenario, Scenario::Revoke);
+    let many = matches!(scenario, Scenario::Peers);
     let public_key = fs::read(key)?.try_into().map_err(|_| "expected raw key")?;
     let signature = fs::read(sig)?
         .try_into()
@@ -160,7 +170,7 @@ fn run(path: &str, directory: &str, key: &str, sig: &str, revoke: bool) -> Resul
         public_key,
         max_bytes: 64 << 20,
         limits: Limits {
-            window: WINDOW,
+            window: if many { Duration::from_secs(5) } else { WINDOW },
             min_samples: 1,
             max_error_bps: 0,
             max_latency: WAIT,
@@ -170,7 +180,7 @@ fn run(path: &str, directory: &str, key: &str, sig: &str, revoke: bool) -> Resul
     let signal = warming.clone();
     let approved = AtomicBool::new(true);
     #[cfg(feature = "telemetry")]
-    let observer = host::Host::new("source");
+    let observer = host::Host::with_capacity("source", if many { 4096 } else { 256 });
     let control = Coordinator::new(policy, directory, move |role: &Role, _, action| {
         if action == Action::Prepare {
             signal.store(true, Ordering::Release);
@@ -198,6 +208,9 @@ fn run(path: &str, directory: &str, key: &str, sig: &str, revoke: bool) -> Resul
         Err(Error::Content)
     ));
     control.upload(&Operator, first, &signature, fs::File::open(path)?)?;
+    if many {
+        return peers::rollback(&mut control, first.id, peer);
+    }
     let acceptor = control.acceptor(first.id)?;
     let (mut pipe, mut member) = thread::scope(|scope| -> Result<(UnixStream, Member)> {
         let start = scope.spawn(|| control.prepare(&Operator, first.id, WAIT));
@@ -346,9 +359,14 @@ fn main() -> Result<()> {
             let release = Release::describe(SERVICE, PROFILE, 2, &fs::read(path)?);
             Ok(io::stdout().write_all(&release.signing_bytes())?)
         }
-        [path, directory, key, sig] => run(path, directory, key, sig, false),
-        [path, directory, key, sig, mode] if mode == "--revoke" => {
-            run(path, directory, key, sig, true)
+        [path, directory, key, sig] => run(path, directory, key, sig, Scenario::Promote),
+        [path, directory, key, sig, mode] => {
+            let scenario = match mode.as_str() {
+                "--revoke" => Scenario::Revoke,
+                "--peers" => Scenario::Peers,
+                _ => return Err("unknown scenario".into()),
+            };
+            run(path, directory, key, sig, scenario)
         }
         _ => Err("run scripts/verify-package.sh --managed".into()),
     }

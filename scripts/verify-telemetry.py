@@ -356,22 +356,30 @@ def verify(app, mode, logging):
 
 
 def managed():
-    """One signed B image, two decisions and three host observation profiles."""
-    for revoke in (False, True):
+    """One signed B image, three scenarios and three host observation profiles."""
+    for mode in ("", "--revoke", "--peers"):
         args = ["b/managed", "staging", "public.key", "signature"]
-        if revoke:
-            args.append("--revoke")
+        if mode:
+            args.append(mode)
         baseline = subprocess.run(["a/managed", *args], capture_output=True, text=True,
                                   check=True, timeout=30)
         assert not baseline.stderr, baseline.stderr
-        print(baseline.stdout, end="", flush=True)
-        for profile in ("telemetry", "logging"):
-            run = subprocess.run([f"a/managed-{profile}", *args], capture_output=True,
-                                 text=True, check=True, timeout=30)
-            assert run.stdout == baseline.stdout, (run.stdout, baseline.stdout)
-            [metrics] = re.findall(r"^# BEGIN source\n(.*?)^# END source$", run.stderr, re.M | re.S)
-            source = parse(metrics)
-            check(source, "requests_total", Counter(source=2 + int(revoke), candidate=4))
+        if mode == "--peers":
+            replies = baseline.stdout.splitlines()
+            assert len(replies) == 513, len(replies)
+            for index, reply in enumerate(replies[:-1]):
+                tag = 3 + index // 8 if index < 256 else 40
+                build = 2 if index < 256 and index % 8 == 0 else 1
+                assert reply == f"request={tag} build={build} failed=0", (index, reply)
+            print(replies[-1], flush=True)
+            requests = Counter(source=480, candidate=32)
+            attempts = dict(manage_upload=3, manage_prepare=1, manage_advance=1,
+                            manage_inspect=5, manage_rollback=1)
+            errors = dict(manage_upload=2)
+        else:
+            print(baseline.stdout, end="", flush=True)
+            revoke = mode == "--revoke"
+            requests = Counter(source=2 + int(revoke), candidate=4)
             attempts = dict(manage_upload=4, manage_prepare=2, manage_advance=6,
                             manage_inspect=5 if revoke else 6, manage_pause=1,
                             manage_rollback=1 if revoke else 2, manage_promote=1)
@@ -381,6 +389,13 @@ def managed():
             else:
                 attempts.update(manage_confirm=2)
                 errors.update(manage_confirm=1, manage_rollback=1)
+        for profile in ("telemetry", "logging"):
+            run = subprocess.run([f"a/managed-{profile}", *args], capture_output=True,
+                                 text=True, check=True, timeout=30)
+            assert run.stdout == baseline.stdout, (run.stdout, baseline.stdout)
+            [metrics] = re.findall(r"^# BEGIN source\n(.*?)^# END source$", run.stderr, re.M | re.S)
+            source = parse(metrics)
+            check(source, "requests_total", requests)
             for name, wanted in (("control_duration_nanoseconds_count", attempts),
                                  ("control_errors_total", errors)):
                 actual = {k: v for k, v in source[name].items() if k.startswith("manage_") and v}
