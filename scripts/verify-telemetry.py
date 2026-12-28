@@ -297,8 +297,25 @@ def log_blocks(stderr):
     return block.findall(stderr)
 
 
+def group_schedule(transcript, steps, errors):
+    """Match the observed plan, including a full poll and a refused restore."""
+    assert transcript == (
+        "pending Unconfirmed restore Err(Phase)\n"
+        "ready Activated cancel Restored pending Stopped\n"
+    )
+    events = [
+        ("LH100", "group_plan"), ("LH100", "group_start"), ("LH100", "group_start"),
+        ("LH100", "group_commit"), ("LH100", "group_unconfirmed"), ("LH101", "group_restored"),
+        ("LH100", "group_commit"), ("LH100", "group_activated"), ("LH100", "group_start"),
+        ("LH100", "group_restored"), ("LH100", "group_stopped"),
+    ]
+    steps.update(step for _, step in events)
+    errors.extend(step for code, step in events if code == "LH101")
+    return events
+
+
 def verify(app, mode, logging):
-    case = mode if app == "rollout" else "measure" if app == "measure" else f"{app}-{mode}"
+    case = mode if app == "rollout" else app if app in {"measure", "groups"} else f"{app}-{mode}"
     print("Compare", app, mode, flush=True)
     baseline = Path(case + ".out").read_text()
     plain = Path(case + ".err").read_text()
@@ -306,16 +323,19 @@ def verify(app, mode, logging):
     paths = [Path(f"cache-{s}/target/release/cache-{s}" if app == "cache"
                   else f"{s}/target/release/examples/{app}").resolve() for s in ("a", "b")]
     args = [] if app == "measure" else [mode]
-    run = subprocess.run(["timeout", "60s", paths[0], *args, paths[1]], text=True, capture_output=True)
+    command = [paths[0]] if app == "groups" else [paths[0], *args, paths[1]]
+    run = subprocess.run(["timeout", "60s", *command], text=True, capture_output=True)
     if run.returncode:
         raise SystemExit(f"{case} exited with {run.returncode}\n{run.stderr[-2000:]}")
     assert decision(app, run.stdout) == decision(app, baseline), (baseline, run.stdout)
     groups = re.findall(r"^# BEGIN (\w+)\n(.*?)^# END \1$", run.stderr, re.M | re.S)
     roles = {role: parse(body) for role, body in groups}
-    transferring = app != "rollout" or mode == "promote"
+    transferring = app not in {"rollout", "groups"} or mode == "promote"
     assert len(groups) == len(roles) == 1 + int(transferring)
     source = roles["source"]
     steps, errors = Counter(), []
+    if app == "groups":
+        expected = group_schedule(run.stdout, steps, errors)
     if app == "rollout":
         rollout(mode, run.stdout, run.stderr, source, steps, errors)
     if transferring:
@@ -327,6 +347,8 @@ def verify(app, mode, logging):
         assert len(logs) == len(roles) and {role for role, _ in logs} == set(roles)
         for role, body in logs:
             events = verify_logs(roles[role], body)
+            if app == "groups":
+                assert events == expected, events
             if role == "source":
                 verify_source_order(mode, events)
     else:
@@ -346,6 +368,7 @@ if __name__ == "__main__":
         "proxy": ["handoff", "refuse", "abort"],
         "policies": ["drain", "timeout", "stragglers", "recycle"],
         "measure": ["echo"],
+        "groups": ["reconcile"],
         "cache": ["handoff", "interrupt", "abandon", "abort", "refuse"],
     }.items():
         for scenario in scenarios:

@@ -15,7 +15,7 @@ One dependency supplies the host API, the TLS implementation and the worker prot
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.6", features = ["tls"] }
+live-handoff = { version = "=0.7.0-rc.1", features = ["tls"] }
 ```
 
 Use `live_handoff::tls::rustls` for the matching configuration and certificate types. The [fork](../rustls/README.md) compiles as a module in this crate. When migrating from a two-package build, remove the separate dependency and any Cargo patch. Import the configuration through this module in both workers, then rebuild and qualify the pair before deploying. Types from a separately compiled rustls have a different identity. See [local installation](provenance.md#install-from-source) to try a checkout or a verified archive.
@@ -149,7 +149,7 @@ fn at_boundary(
 
 For an outbound connection use `client::Profile`, `client::Grant`, `client::Preflight` and `client::Client` in the same sequence. The [worker example](../examples/tls.rs) runs both paths. The original `prepare` call still works when a longer pause is acceptable. It performs control authentication while the endpoint is parked.
 
-A process serving multiple endpoints has a shared exit condition. Plan its exit before committing any of them. Keep serving neighbors while a slow request finishes, or use smaller worker groups for independent exit. Set a policy for partial failure before starting. Rolling back one endpoint cannot undo a commit on another. For a canary that must remain reversible, keep the TLS owner on A and [route individual requests](rollout.md) until the commit decision.
+A process serving multiple endpoints has a shared exit condition. A [bounded supervisor](groups.md) can start other groups while a busy worker continues serving. Plan its exit before committing any of them. Keep serving neighbors while a slow request finishes, or use smaller worker groups for independent exit. Set a policy for partial failure before starting. Rolling back one endpoint cannot undo a commit on another. For a canary that must remain reversible, keep the TLS owner on A and [route individual requests](rollout.md) until the commit decision.
 
 ## Choose a stopping point
 

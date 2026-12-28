@@ -14,7 +14,7 @@ Enable structured events on the dependency in your application's `Cargo.toml`. A
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.6", features = ["logging"] }
+live-handoff = { version = "=0.7.0-rc.1", features = ["logging"] }
 ```
 
 The host chooses its writer at startup. If it has already configured Eden Logger, keep that configuration. Register a single metric group per runtime. Use the **returned** handle for the rollout, TCP upgrade and reception APIs. An existing controller keeps its original settings.
@@ -142,3 +142,7 @@ For interruption, A reports unconfirmed ownership. B eventually activates and re
 Run `bash scripts/verify-package.sh --telemetry` to compare the packaged applications in all three modes. The verifier requires all 21 codes and checks the JSON fields, counts and elapsed sums against the two independent metric exports and the observed client results.
 
 For a canary, compare the controller's `elapsed_ns` to the caller's `canary_ns` fields and the complete client round trip. The controller interval is part of the call. Adding them double counts time. The [TLS benchmark](tls-measurements.md#results) ran with metrics enabled and logging disabled. To measure logging overhead, repeat the same workload with your own sink, filters and queue capacity.
+
+## Worker groups
+
+An instrumented [worker schedule](groups.md) emits `LH100` for accepted steps and `LH101` for refused operations or invalid plans. Use the [group step labels](telemetry.md#worker-group-scheduling) to distinguish the outcomes. `LH100` with `group_unconfirmed` means the supervisor recorded uncertainty. It does not confirm ownership. No group, socket or operation IDs enter the events.

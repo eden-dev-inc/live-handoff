@@ -48,7 +48,7 @@ Expect `selected_unit_verified` in `receipt.json`. The checker requires the sele
 
 ## Run from a packaged release
 
-Follow the [release verification guide](../README.md). The full command checks the archive against the reviewed revision and SHA-256, then runs all seven decisions and nine intentional failures in fresh directories. Use the single-suite command above when working on this decision alone.
+Follow the [release verification guide](../README.md). The full command checks the archive against the reviewed revision and SHA-256, then runs all eight decisions and ten intentional failures in fresh directories. Use the single-suite command above when working on this decision alone.
 
 If an input changes, review the statement, both Rust callers and the enum order before updating [sources.json](sources.json).
 

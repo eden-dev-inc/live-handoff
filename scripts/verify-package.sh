@@ -39,7 +39,7 @@ if [[ -d .git || -f .git ]]; then
 fi
 cargo build --lib --locked
 cargo fetch --locked
-for md in README.md docs/policies.md docs/rollout.md docs/deploy.md; do
+for md in README.md docs/policies.md docs/rollout.md docs/deploy.md docs/groups.md; do
     rustdoc --edition 2024 --test "$md" \
         --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
 done
@@ -74,10 +74,17 @@ archive, stage, name, revision = sys.argv[1:]
 expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
+    "examples/common/group_plan.rs", "examples/groups.rs",
+    "src/groups.rs", "src/groups/capacity.rs", "tests/groups.rs", "docs/groups.md",
+    "verification/capacity/Spec.lean", "verification/capacity/Proof.lean",
+    "verification/capacity/README.md", "verification/capacity/verify.py",
+    "verification/capacity/request.json", "verification/capacity/sources.json",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
     "examples/common/tls_recovery.rs", "tests/tls_recovery.py",
     "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
-    "docs/tls-measurements.md", "docs/tls-16-per-worker.jsonl", "docs/tls-64-per-worker.jsonl",
+    "docs/tls-measurements.md", "docs/tls-4-per-worker.jsonl", "docs/tls-8-per-worker.jsonl",
+    "docs/tls-16-per-worker.jsonl", "docs/tls-64-per-worker.jsonl",
+    "docs/tls-4096-16-per-worker.jsonl", "docs/tls-4096-64-per-worker.jsonl",
     "src/tls.rs", "docs/tls.md", "examples/tls.rs", "scripts/verify-tls.py",
     "src/lib.rs", "src/gate.rs", "src/upgrade.rs", "src/wire.rs", "src/flow.rs",
     "examples/server.rs", "examples/proxy.rs", "examples/common/mod.rs",
@@ -426,7 +433,7 @@ fi
 if [[ "$scope" == full ]]; then
     # Check overlap and ownership on both sides without imposing a CI timing target.
     timeout 180s python3 -I "$name/scripts/measure-tls.py" load-a/worker load-b/worker \
-        --connections 1 8 --group-size 4 --trials 1 --check-slow
+        --connections 1 12 --group-size 4 --max-active 1 2 --trials 1 --check-slow --check-groups
 fi
 if [[ "$scope" == tls ]]; then exit 0; fi
 a=$stage/a/target/release/examples
@@ -512,6 +519,7 @@ done
 for policy in drain timeout stragglers recycle; do
     plain "policies-$policy" "$a/policies" "$policy" "$b/policies"
 done
+plain groups "$a/groups"
 plain measure "$a/measure" "$b/measure"
 # Exercise the optional registry dependency in two fresh applications.
 for side in a b; do
@@ -562,7 +570,7 @@ for profile in telemetry logging; do
             cd "$side"
             verify_consumer tcp "$profile"
             cargo build --locked --offline --features "$profile" --release --examples --target-dir target
-            sha256sum target/release/examples/{rollout,server,proxy,policies,measure}
+            sha256sum target/release/examples/{rollout,server,proxy,policies,measure,groups}
         )
         (
             cd "cache-$side"

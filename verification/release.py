@@ -44,6 +44,12 @@ class Suite(NamedTuple):
 
 # Every control changes exactly one Rust decision while keeping the same Lean claim.
 SUITES = {
+    "capacity": Suite("capacity::allows", 1, (
+        Change("extra-group",
+               "(active < limit)",
+               "(active <= limit)",
+               "RunsFrom Captured.body_0"),
+    )),
     "limits": Suite("limits::fits", 1, (
         Change("over-budget",
                "& (output <= output_limit)",
@@ -101,9 +107,9 @@ def load_inputs():
     """Check the inventory even if an entire proof directory has gone missing."""
     found = {p.parent.name for p in HERE.glob("*/verify.py")}
     names = [change.name for suite in SUITES.values() for change in suite.changes]
-    if (found != SUITES.keys() or len(found) != 7 or len(set(names)) != len(names)
-            or len(names) != 9 or set(names) & found):
-        raise SystemExit("Expected seven distinct decisions and nine distinct controls")
+    if (found != SUITES.keys() or len(found) != 8 or len(set(names)) != len(names)
+            or len(names) != 10 or set(names) & found):
+        raise SystemExit("Expected eight distinct decisions and ten distinct controls")
     inputs = {}
     for name, suite in SUITES.items():
         staged = runpy.run_path(str(HERE / name / "verify.py"))["inputs"]()
@@ -188,7 +194,7 @@ def main():
         if any(x is not None for x in evidence):
             parser.error("source checks cannot produce release evidence")
         load_inputs()
-        print("Checked seven decision inputs and nine control edits. No proof was run.")
+        print("Checked eight decision inputs and ten control edits. No proof was run.")
         return
     if not all(evidence):
         parser.error("--archive requires --sha256, --revision and --output")
@@ -205,7 +211,7 @@ def main():
         json.dump({**package, **results}, manifest, indent=2, sort_keys=True)
         manifest.write("\n")
     pending.rename(args.output / "manifest.json")
-    print("Verified seven selected Rust decisions and rejected nine controls.")
+    print("Verified eight selected Rust decisions and rejected ten controls.")
 
 
 if __name__ == "__main__":

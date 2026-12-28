@@ -17,7 +17,7 @@ class Inputs(unittest.TestCase):
     def test_decisions_and_unique_controls(self):
         inputs = release.load_inputs()
         self.assertEqual(set(inputs), {
-            "confirmation", "identity", "limits", "progress", "promotion", "routing", "tls",
+            "capacity", "confirmation", "identity", "limits", "progress", "promotion", "routing", "tls",
         })
         controls = []
         for name, suite in release.SUITES.items():
@@ -26,12 +26,12 @@ class Inputs(unittest.TestCase):
                 changed = change.apply(original, suite.filename)
                 self.assertEqual([p for p in changed if changed[p] != original[p]], [suite.filename])
                 controls.append(change.name)
-        self.assertEqual(len(controls), 9)
-        self.assertEqual(len(set(controls)), 9)
+        self.assertEqual(len(controls), 10)
+        self.assertEqual(len(set(controls)), 10)
 
     def test_missing_suite(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "HERE", Path(tmp)):
-            with self.assertRaisesRegex(SystemExit, "seven distinct decisions"):
+            with self.assertRaisesRegex(SystemExit, "eight distinct decisions"):
                 release.load_inputs()
 
     def test_missing_or_changed_proof(self):

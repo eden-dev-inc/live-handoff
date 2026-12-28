@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### 0.7.0-rc.1
+
+A supervisor can [advance worker groups independently](docs/groups.md) under a fixed limit. A group with an uncertain outcome keeps its slot. Another group can promote or restore its own workers while a slow request stays on the original build. The traffic check exercises both TLS roles with a held request. The [latency report](docs/tls-measurements.md) gives every connection equal weight when comparing request tails. The timing tool defaults to smaller worker groups to reduce the number of sockets waiting for one process to exit. The [admission proof](verification/capacity/README.md) checks both bounds and the release verifier rejects a deliberately enlarged limit. [PR #13](https://github.com/eden-dev-inc/live-handoff/pull/13)
+
 ## Single-crate release
 
 ### 0.6.6

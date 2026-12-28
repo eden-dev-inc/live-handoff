@@ -8,17 +8,21 @@ Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.
 
 Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md)** to change handlers at request boundaries. The original process keeps the sockets and controls application effects. Use **[TCP handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md)** to move one server connection or one proxy pair to a cooperating replacement process. Your application defines safe stopping points and rebuilds process-local state.
 
-**TLS termination** is opt-in. Version `0.6.6` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
+**TLS termination** is opt-in. Version `0.7.0-rc.1` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
 
 With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. [Telemetry](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) measures each socket's pause from parking until its owner can serve again. Promotion includes the wait for A to exit.
 
+Use [worker groups](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/groups.md) to limit concurrent transfers. Independent source processes can promote in any order. Connections on the same source still share its exit requirement.
+
 ## Add it to a service
+
+This branch describes the next release. Until that version is published, use [the tagged 0.6.6 guide](https://github.com/eden-dev-inc/live-handoff/tree/v0.6.6) for the registry or [install this checkout](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source) to try the new scheduler.
 
 Add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.6" }
+live-handoff = { version = "=0.7.0-rc.1" }
 ```
 
 Run `cargo check` and import the crate as `live_handoff`. Keep your application's `Cargo.lock` with the build. To try a local change, follow [Install from source](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source).
@@ -30,7 +34,7 @@ Run `cargo check` and import the crate as `live_handoff`. Keep your application'
 | [Metrics](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md) | `telemetry` | A fast-telemetry runtime and exporter |
 | [Structured events](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/logging.md) | `logging` | An Eden Logger writer and a bounded queue. Includes metrics. |
 
-TCP works with no features. To add TLS, run `cargo add live-handoff@=0.6.6 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
+TCP works with no features. To add TLS, run `cargo add live-handoff@=0.7.0-rc.1 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
 
 ## Try it locally
 
@@ -64,7 +68,7 @@ The [rollout controller](https://github.com/eden-dev-inc/live-handoff/blob/main/
 
 Read the [operator walkthrough](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/deploy.md) for a 5% → 25% → 100% rollout, a rollback with a request in flight and the point where recovery requires a new deployment. The [controller guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md) shows how to choose a build for each request. The host owns dispatch, authorization and timeouts.
 
-In [38 loopback trials with TLS](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results), all 10,198,213 replies arrived in order on the original connections. At 256 connections with 16 sockets per worker, the median promotion pause p99 was **4.909 ms** for inbound sockets and **4.483 ms** for outbound sockets. At 4,096 connections with 64 per worker, one run in each direction measured **16.947 ms** and **18.660 ms** respectively. Client requests could take longer. Compare [request latency, socket pauses and total time](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) before setting a deadline.
+In [200 loopback trials with TLS](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#results), all 60,490,286 replies arrived in order on the original connections. At 256 connections with eight sockets per worker and one active group, the median p99 pause was **4.580 ms inbound** and **5.158 ms outbound**. For request latency we took the p99 on each socket, then the p99 across sockets. The corresponding medians were **29.137 ms** and **32.758 ms**. See the [4,096-connection results](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls-measurements.md#worker-timing) and compare [client RTT, socket pause and rollout time](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) before choosing a limit.
 
 ## Choose a connection policy
 
@@ -136,7 +140,7 @@ bash scripts/verify-package.sh
 
 ## Compatibility
 
-| Component | Supported in 0.6.6 | Plan for other cases |
+| Component | Supported in 0.7.0-rc.1 | Plan for other cases |
 | --- | --- | --- |
 | Platform | Same-host Linux x86-64, Rust 1.93.0, IPv4 TCP | Qualify a separate pair before expanding the profile |
 | Application builds | Independently built A and B with a common profile, wire version and agreed safe point | Refuse incompatible handoff or drain into a new connection |
@@ -150,6 +154,8 @@ bash scripts/verify-package.sh
 ## What the ownership proofs cover
 
 Use the [release verification guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/README.md) to check every decision against one archive. Review the [deployment checklist](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#deployment-checklist) before enabling TLS in a service.
+
+The [worker admission proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/capacity/README.md) checks that starting a group fits both the roster and the configured concurrency limit for the supplied counts.
 
 The [routing proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/routing/README.md) checks the admission decision for each connection. Under the controller model, a slow request keeps its original handler while another connection moves to the candidate. Health pauses, expiry and rollback affect future admissions.
 

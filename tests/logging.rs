@@ -287,3 +287,44 @@ fn one_queue_preserves_assignments_across_a_busy_rollback() {
     }
     assert_eq!(read(&handle, "log_rejections_total{reason=\"full\"}"), 0);
 }
+
+#[test]
+fn group_control_codes_distinguish_a_stale_rollback() {
+    use live_handoff::groups::Event;
+
+    let _guard = setup();
+    let runtime = Runtime::new(Default::default());
+    let (handle, mut logs) = Telemetry::register(&runtime).with_logging(12);
+    let (tx, rx) = mpsc::channel();
+    let _sink = eden_logger::register_sink::<LogFields, _>(move |event| {
+        tx.send(event.request).expect("collector");
+    })
+    .expect("host sink");
+    let mut plan = handle.schedule([OP], 1).expect("schedule");
+    assert_eq!(plan.start(), Some(OP));
+    plan.record(OP, Event::BeginCommit).expect("commit");
+    plan.record(OP, Event::Unconfirmed).expect("missing reply");
+    assert!(plan.record(OP, Event::Restored).is_err());
+    plan.record(OP, Event::Activated).expect("confirmed");
+    assert!(rx.try_recv().is_err());
+    assert_eq!(logs.flush(), 6);
+    let got: Vec<_> = rx
+        .try_iter()
+        .map(|fields| {
+            assert_eq!(fields.dimension, "step");
+            assert!(fields.elapsed_ns.is_some());
+            (fields.code, fields.value)
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("LH100", "group_plan"),
+            ("LH100", "group_start"),
+            ("LH100", "group_commit"),
+            ("LH100", "group_unconfirmed"),
+            ("LH101", "group_restored"),
+            ("LH100", "group_activated")
+        ]
+    );
+}
