@@ -4,6 +4,12 @@ A TLS replacement can serve only after its source process exits. A single busy c
 
 Use [request routing](rollout.md) for a reversible canary. Use `groups::Schedule` for the later step of moving independently owned resources. A group here is one set of workers that share an exit requirement. It need not correspond to a canary cohort. Never split one source process or one exclusive resource across separate entries.
 
+## Choose a limit
+
+Start with one slot when connection latency comes first. Measure the p99 pause across sockets and the [request tail for each socket](tls-measurements.md#client-latency) in **both** directions. A shorter rollout matters only after those two measurements meet the service's budgets. Check individual trials too. A median can hide an occasional spike.
+
+One slot serializes the groups, so a held request can postpone every subsequent start. If an independent group must be able to finish during that wait, use at least two slots and test under load. Try fewer sockets per worker before allowing more simultaneous groups. Each additional process pair needs its own resources. A group that loses confirmation keeps its slot at every limit.
+
 ## Drive the supervisor
 
 The host supplies a roster of trusted operations in the desired start order. Choose a positive limit. Use fresh, strictly increasing nonzero IDs and nonzero compatibility profiles. Record each operation against the actual workers outside the scheduler. A group ID cannot replace the separate grants, timeouts, admission checks or endpoint ownership rules in the [TLS supervisor contract](tls.md#supervisor-contract).
@@ -56,7 +62,9 @@ bash scripts/verify-package.sh --tls-latency --connections 12 --group-size 4 \
 
 In `held`, the first worker reads a request and signals a barrier. A second group then promotes and answers twice on each original socket. That frees a slot for a third group to do the same while the first request stays open. The supervisor then releases the first request and checks its original reply and the later promotion. In `held-rollback`, the first group instead resumes on the source while the other groups stay on their successors. Check `peak_active`, `groups_promoted_during_hold` and `held_group_owner`. The driver checks the build and sequence of every reply and closes the listener before the trial. A missing report, wrong build or duplicate reply fails the check. The synchronization deadline bounds the test. It sets no latency target.
 
-For timings, compare identical connection counts and group sizes with `--max-active 1` (the default) and `--max-active 2`. Omit `--check-groups` for the serial run. Compare [per-socket pauses, client RTT and rollout windows](tls-measurements.md#interpret-the-samples). More parallelism can increase contention and tail latency. Do not sum overlapping group durations.
+For a timing comparison, pass `--max-active 1 2` in a single invocation. The driver uses the same binaries for both runs and opens fresh connections for each limit. The default is one group at a time. The held probes run only with two or more slots. Compare [per-socket pauses, client RTT and rollout windows](tls-measurements.md#interpret-the-samples). Do not sum overlapping group durations.
+
+At [256 inbound connections with 16 sockets per worker](tls-measurements.md#results), one slot gave a median p99 pause of 5.474 ms. Two slots gave 15.241 ms. The p99 across individual client p99s changed from 36.627 to 71.674 ms. The median rollout windows were 2.991 and 2.234 seconds. Check both latency budgets before optimizing for a shorter rollout.
 
 ## Size the deployment
 

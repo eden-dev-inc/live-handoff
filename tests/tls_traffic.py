@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import runpy
 import selectors
 import socket
@@ -79,12 +80,33 @@ def exercise(inbound):
                     right, server_side=not inbound, server_hostname="localhost" if inbound else None))
             group.members.append(Probe(stream, group))
         with selectors.DefaultSelector() as selector:
-            driver["drive"](selector, [group], None, {})
+            row = {}
+            driver["drive"](selector, [group], None, row)
+            assert row["socket_p99_ns"] == driver["quantiles"](
+                driver["quantiles"](p.samples)[2] for p in group.members
+            )
+            assert row["min_samples_per_socket"] == min(len(p.samples) for p in group.members)
         for worker in workers:
             worker.result()
 
 
+def tail_latency():
+    # The busier socket hides the slow one in a pooled p99. The slow
+    # socket has one additional outlier, so its own p99 differs from its max.
+    busy = SimpleNamespace(samples=[1] * 20_000)
+    slow = SimpleNamespace(samples=[40] * 99 + [90])
+    report = driver["request_times"]([busy, slow])
+    assert report["rtt_ns"][2] == 1
+    assert report["socket_p99_ns"] == [1, 40, 40, 40]
+    assert report["worst_rtt_ns"][2] == 90
+    assert report["min_samples_per_socket"] == 100
+    assert slow.rtt_ns[2] == 40
+    assert driver["default_group_size"](256) == 8
+    assert driver["default_group_size"](4096) == 16
+
+
 if __name__ == "__main__":
+    tail_latency()
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         fixture["identities"]()

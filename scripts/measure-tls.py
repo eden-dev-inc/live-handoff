@@ -41,6 +41,23 @@ def quantiles(values):
     return [data[math.ceil(len(data) * p / 100) - 1] for p in (50, 95, 99, 100)]
 
 
+def default_group_size(connections):
+    """Prefer small exit groups while keeping the default within 256 worker pairs."""
+    return max(8, math.ceil(connections / 256))
+
+
+def request_times(peers):
+    """Weight every socket equally in the distribution of individual p99s."""
+    for peer in peers:
+        peer.rtt_ns = quantiles(peer.samples)
+    return dict(
+        rtt_ns=quantiles(rtt for peer in peers for rtt in peer.samples),
+        socket_p99_ns=quantiles(peer.rtt_ns[2] for peer in peers),
+        min_samples_per_socket=min(len(peer.samples) for peer in peers),
+        worst_rtt_ns=quantiles(peer.rtt_ns[3] for peer in peers),
+    )
+
+
 @contextlib.contextmanager
 def worker(binary, role, side, mode, number, size):
     with contextlib.ExitStack() as stack:
@@ -84,6 +101,7 @@ class Peer:
         self.sequence = self.confirmed = self.after = self.previous = self.spacing = 0
         self.first_after = self.first_rtt = 0
         self.samples = array("Q")
+        self.rtt_ns = None
         self.phases = {}
         self.closing = False
         self.pending = b""
@@ -459,8 +477,7 @@ def drive(selector, groups, targets, row, *, limit=1, plan=None):
         group_waiting_ns=max(g.silence for g in groups),
         other_replies_first_group=other,
         measured_replies=sum(len(p.samples) for p in peers),
-        rtt_ns=quantiles(rtt for p in peers for rtt in p.samples),
-        worst_rtt_ns=quantiles(max(p.samples) for p in peers),
+        **request_times(peers),
         worst_spacing_ns=quantiles(p.spacing for p in peers),
         wave_ns=window.durations, peak_active=window.peak, max_active=limit,
     )
@@ -533,7 +550,8 @@ def trial(builds, role, count, mode, trial_id, size, per_client, targets=None, *
                 row["held_group_owner"] = "source" if mode in ROLLBACK else "successor"
             if per_client:
                 for index, p in enumerate(peers):
-                    print(json.dumps(dict(index=index, samples=len(p.samples), rtt_ns=quantiles(p.samples),
+                    print(json.dumps(dict(index=index, max_active=limit, samples=len(p.samples),
+                                          rtt_ns=p.rtt_ns,
                                           first_after_ns=p.first_after or None,
                                           first_after_rtt_ns=p.first_rtt or None,
                                           spacing_ns=p.spacing, trial=trial_id, role=role,
@@ -563,12 +581,16 @@ def main(args):
     builds = [(p.resolve(strict=True), fixture["digest"](p)) for p in args.workers]
     if builds[0][1] == builds[1][1]:
         raise RuntimeError("the builds must differ")
-    if not (1 <= args.max_active <= 4096 and 1 <= args.group_size <= 128 and 1 <= args.trials <= 100
+    if args.group_size is None:
+        args.group_size = default_group_size(max(args.connections))
+    if not (len(set(args.max_active)) == len(args.max_active)
+            and all(1 <= n <= 4096 for n in args.max_active)
+            and 1 <= args.group_size <= 128 and 1 <= args.trials <= 100
             and all(1 <= n <= 4096 for n in args.connections)):
         raise ValueError("invalid workload")
     if args.check_slow and min(args.group_size, max(args.connections)) < 2:
         raise ValueError("The slow check needs at least two connections on one source")
-    if args.check_groups and (args.max_active < 2 or max(args.connections) <= args.group_size):
+    if args.check_groups and (max(args.max_active) < 2 or max(args.connections) <= args.group_size):
         raise ValueError("the group probe requires two slots and at least two worker groups")
     if args.per_client and not args.per_client.is_absolute():
         raise ValueError("use an absolute --per-client path outside the temporary package directory")
@@ -576,23 +598,28 @@ def main(args):
     needed = max(args.connections) + 6 * math.ceil(max(args.connections) / args.group_size) + 64
     if soft < needed:
         resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
+    os.umask(0o077)
+    output = args.per_client.open("x") if args.per_client else contextlib.nullcontext()
+    with output as per_client:
+        for limit in args.max_active:
+            measure(args, builds, limit, per_client)
+
+
+def measure(args, builds, limit, per_client):
+    """Keep both executables fixed and enroll new connections for each limit."""
     print(json.dumps(dict(worker_sha256=[digest.hex() for _, digest in builds],
                           openssl=ssl.OPENSSL_VERSION, python=sys.version.split()[0],
                           available_cpus=len(os.sched_getaffinity(0)),
                           nofile=resource.getrlimit(resource.RLIMIT_NOFILE)[0],
-                          warmups=WARMUP, clock="CLOCK_MONOTONIC", schema=3, max_active=args.max_active)), flush=True)
-    os.umask(0o077)
-    with contextlib.ExitStack() as stack:
-        per_client = stack.enter_context(args.per_client.open("x")) if args.per_client else None
-        directory = stack.enter_context(tempfile.TemporaryDirectory())
-        stack.enter_context(contextlib.chdir(directory))
+                          warmups=WARMUP, clock="CLOCK_MONOTONIC", schema=4, max_active=limit)), flush=True)
+    with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
         fixture["identities"]()
         for count in args.connections:
             for role in args.roles:
                 for index in range(1, args.trials + 1):
                     def run(mode, targets=None):
                         return trial(builds, role, count, mode, index, args.group_size,
-                                     per_client, targets, check_slow=args.check_slow, limit=args.max_active)
+                                     per_client, targets, check_slow=args.check_slow, limit=limit)
                     # Match the baseline duration to each real promotion wave.
                     schedule = run("promote")
                     run("baseline", schedule)
@@ -600,7 +627,7 @@ def main(args):
                     if index == 1 and (count == 256 or (args.check_slow and count > 1)):
                         run("slow")
                         run("slow-rollback")
-                    if index == 1 and args.check_groups and count > args.group_size:
+                    if index == 1 and args.check_groups and limit > 1 and count > args.group_size:
                         run("held")
                         run("held-rollback")
 
@@ -611,9 +638,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workers", nargs=2, type=Path)
     parser.add_argument("--connections", nargs="+", type=int, default=[1, 256])
-    parser.add_argument("--group-size", type=int, default=64)
-    parser.add_argument("--max-active", type=int, default=1,
-                        help="maximum simultaneous worker group transfers (default 1)")
+    parser.add_argument("--group-size", type=int,
+                        help="sockets sharing one exit (default 8, raised to cap the run at 256 pairs)")
+    parser.add_argument("--max-active", nargs="+", type=int, default=[1],
+                        help="one or more limits on simultaneous worker group transfers (default 1)")
     parser.add_argument("--check-groups", action="store_true",
                         help="hold one group until independent groups promote on the same connections")
     parser.add_argument("--trials", type=int, default=3)

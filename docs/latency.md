@@ -1,15 +1,18 @@
 # What clients wait for
 
+When choosing a group size, compare the p99 pause across sockets and the p99 request latency of individual connections first. Among settings that meet both budgets, prefer the shorter rollout. Keep the same peer count, load, CPU budget and binaries across comparisons.
+
 A deployment has several clocks. Use the one that answers your question.
 
 | Question | Measure | Start and finish |
 | --- | --- | --- |
+| How long do slower clients wait? | `socket_p99_ns[2]` | Compute p99 RTT separately for each socket, then take the p99 across those values. |
 | How long did the client wait? | Request round trip (RTT) | Start sending one request until its complete, verified reply arrives. |
 | How long was this socket unavailable to the worker? | Socket pause | Remove the socket from dispatch on A until the selected owner registers it for service. |
 | How long did the rollout take? | Traffic window | Issue the first worker command until every socket in the last group has returned two replies after the decision. |
 | How long did a routing change take? | Controller call | Enter `advance` or `rollback` until it returns. Requests already admitted keep their handler. |
 
-In the [0.6.0 TLS benchmark](tls-measurements.md#results), promoting 4,096 inbound connections in 64 successive groups took **52.676 seconds**. The p99 socket pause was **16.947 ms**. During that run, the p99 request RTT was **357.292 ms**, compared with **170.630 ms** under steady traffic. A client deadline needs to accommodate the full request.
+In the [TLS benchmark](tls-measurements.md#results), promoting 4,096 inbound connections in 256 groups with one slot took **135.959 seconds**. The p99 socket pause was **7.733 ms**. The p99 request RTT was **210.855 ms**, compared with **173.149 ms** under steady traffic. With two slots, that rollout took **73.502 seconds** with a p99 pause of **22.773 ms** and a p99 RTT of **284.324 ms**. The corresponding p99s across individual connections’ request tails were **330.344 ms** and **375.778 ms** respectively. Each setting ran once on two physical cores. A client deadline needs to accommodate the full request.
 
 A can keep serving during [live preparation](tls.md#authenticate-while-serving). We include that work in the traffic window. We start the pause clock only when dispatch stops for that socket. If preparation slows requests through CPU contention, those delays still appear in RTT. Never subtract setup time from a client observation or add percentiles from overlapping phases.
 

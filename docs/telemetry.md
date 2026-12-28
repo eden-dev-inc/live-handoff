@@ -223,7 +223,7 @@ If the source times out on confirmation, keep it fenced. The successor may alrea
 bash scripts/verify-package.sh --telemetry
 ```
 
-The verifier builds independent A and B consumers from the packaged library and runs 22 cases in each of three configurations, changing only the observation features. It matches structured records to each process's histogram counts, sums and counters in the logging run. It compares replies and decisions, matches histogram sums to the service reports and checks successor activation. The [example host](../examples/common/host.rs) prints a final scrape on stderr. For one local case, run `cargo run --locked --features telemetry --example rollout -- cancel`.
+The verifier builds independent A and B consumers from the packaged library and runs 23 cases in each of three configurations, changing only the observation features. It matches structured records to each process's histogram counts, sums and counters in the logging run. It compares replies and decisions, matches histogram sums to the service reports and checks successor activation. The [example host](../examples/common/host.rs) prints a final scrape on stderr. For one local case, run `cargo run --locked --features telemetry --example rollout -- cancel`.
 
 | Case | What to reconcile |
 | --- | --- |
@@ -237,10 +237,12 @@ The verifier builds independent A and B consumers from the packaged library and 
 
 ## Read a pause alongside client latency
 
-The [TLS benchmark](tls-measurements.md#results) records the host's pause and the peer's round trip on the same workload. In the first [16-socket worker trial](tls-16-per-worker.jsonl), the inbound workers answered 876 requests during those sockets' preflights. Across 256 sockets the promotion pause p99 was **5.292 ms**. The pooled request p99 was **31.722 ms** in the same trial.
+The [TLS benchmark](tls-measurements.md#results) records the host's pause and the peer's round trip on the same workload. In the first [16-socket worker trial](tls-16-per-worker.jsonl), the inbound workers answered 996 requests during those sockets' preflights. With one group active across 256 sockets, the promotion pause p99 was **6.868 ms**. Pooled RTT p99 was **26.987 ms** and the p99 across individual connections’ p99s was **31.893 ms**.
 
-Compare `tls_server_promote_pause` with `pause_ns` for server promotions. Use `rtt_ns` for the peer's wait. Histogram sums divided by counts give means. For an estimated percentile, use [the bucket query](#tls-worker-steps). The [timing guide](latency.md) explains how these intervals differ from controller calls and request guards.
+Compare `tls_server_promote_pause` with `pause_ns` for server promotions. For request tails, compare `socket_p99_ns` across peers. Each connection has the same weight. Use `rtt_ns` for the pooled request distribution. `min_samples_per_socket` helps identify short trials in which a connection’s p99 may just be its maximum. Histogram sums divided by counts give means. For an estimated percentile, use [the bucket query](#tls-worker-steps). The [timing guide](latency.md) explains how these intervals differ from controller calls and request guards.
 
 ## Worker group scheduling
 
 Create a [plan](groups.md) with `metrics.schedule(operations, limit)`. The fixed `step` labels are `group_plan`, `group_start`, `group_commit`, `group_restored`, `group_unconfirmed`, `group_activated` and `group_stopped`. A poll that finds no slot records nothing. The commit step records the supervisor's decision to permit commit. It cannot attest to activation. These histograms time controller calls only. Continue measuring socket pauses separately. Failed calls increment `control_errors_total` for the same step.
+
+Use `cargo run --locked --features logging --example groups` to inspect the [supervisor example](../examples/groups.rs). Its first group loses confirmation. The late restore fails, the second group activates and the third restores. Only a verified shutdown releases the first slot. The packaged comparison checks these decisions across plain, metrics and logging builds, including the order of the eleven records and the absence of an event when the plan is full.
