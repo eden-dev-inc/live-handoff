@@ -18,7 +18,7 @@ The [verifier](../scripts/verify-package.sh) builds four external programs. Each
 | A | [Registry 0.6.6](https://crates.io/crates/live-handoff/0.6.6) | Lockfile and archive SHA-256 `9d11d65a4cdd6e87025af8d051c73d37db91bc8647da3c499f181ffc4fd886c7` |
 | B | 0.7.0 from this checkout | Clean Git revision and SHA-256 printed for the exact candidate archive |
 
-The check compares the resolved features, version, origin and source files with each archive. It expects Cargo's normal crates.io cache layout. Keep the source revision, both archive digests, four worker digests and the directional results together. A new build or feature set needs its own check.
+The check requires a clean checkout and matches its Git revision to the candidate’s packaged source metadata. It compares the resolved features, version, origin and source files with each archive. It expects Cargo's normal crates.io cache layout. Keep the source revision, both archive digests, four worker digests and the directional results together. A new build or feature set needs its own check.
 
 The full `bash scripts/verify-package.sh` includes this test and the existing same-version tests. After publication, use `bash scripts/verify-package.sh --registry --versions` on the published revision to check both registry builds against the same expected archives. Until then use the local candidate command above.
 

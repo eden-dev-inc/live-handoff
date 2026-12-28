@@ -4,7 +4,7 @@
 
 ### 0.7.0
 
-[Check an upgrade and return](docs/versions.md) between registry 0.6.6 and the candidate package. The verifier follows one TCP connection and one mutually authenticated TLS connection per role through three round trips. Each move first tests refusal on an incompatible profile. A return starts a fresh process of the earlier build.
+[Check an upgrade and return](docs/versions.md) between registry 0.6.6 and the candidate package. The verifier follows one TCP connection and one mutually authenticated TLS connection per role through three round trips. Each move first tests refusal on an incompatible profile. A return starts a fresh process of the earlier build. [PR #14](https://github.com/eden-dev-inc/live-handoff/pull/14)
 
 ### 0.7.0-rc.1
 

@@ -35,8 +35,15 @@ name=live-handoff-$version
 package=$target/package/$name.crate
 revision=""
 if [[ -d .git || -f .git ]]; then
-    test -z "$(git status --porcelain --untracked-files=all)"
-    revision=$(git rev-parse HEAD)
+    status=$(git status --porcelain --untracked-files=all)
+    if [[ -n "$status" ]]; then
+        echo "Commit your changes before checking the package" >&2
+        exit 1
+    fi
+    revision=$(git rev-parse --verify 'HEAD^{commit}')
+elif [[ "$scope" == full || "$scope" == versions ]]; then
+    echo "Checking both releases requires a clean Git checkout" >&2
+    exit 1
 fi
 cargo build --lib --locked
 cargo fetch --locked
@@ -140,8 +147,8 @@ with tarfile.open(archive) as crate:
     crate.extractall(stage, filter="data")
 src = pathlib.Path(stage) / name
 if revision:
-    git = json.loads((src / ".cargo_vcs_info.json").read_text())["git"]
-    if git["sha1"] != revision or git.get("dirty"):
+    vcs = json.loads((src / ".cargo_vcs_info.json").read_text())
+    if vcs != {"git": {"sha1": revision}, "path_in_vcs": ""}:
         raise SystemExit("Package source does not match the reviewed commit")
     print("Source", revision)
 for file in expected - {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json"}:
