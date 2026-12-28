@@ -176,6 +176,16 @@ impl Channel {
             profile: u64::from_be_bytes(take(&mut src)?),
         };
         op.validate()?;
+        // A matching pre-commit cancellation is a normal worker exit. A
+        // different operation, extra data or a late abort remains an error.
+        if tag == ABORT
+            && matches!(kind, STAGE | COMMIT)
+            && expected == Some(op)
+            && fds.is_empty()
+            && src.is_empty()
+        {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
         if tag != kind || expected.is_some_and(|o| o != op) {
             return Err(invalid("unexpected operation or phase"));
         }

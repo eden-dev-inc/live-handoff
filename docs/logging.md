@@ -14,7 +14,7 @@ Enable structured events on the dependency in your application's `Cargo.toml`. A
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.7.0", features = ["logging"] }
+live-handoff = { version = "=0.8.0", features = ["logging"] }
 ```
 
 The host chooses its writer at startup. If it has already configured Eden Logger, keep that configuration. Register a single metric group per runtime. Use the **returned** handle for the rollout, TCP upgrade and reception APIs. An existing controller keeps its original settings.
@@ -142,6 +142,10 @@ For interruption, A reports unconfirmed ownership. B eventually activates and re
 Run `bash scripts/verify-package.sh --telemetry` to compare the packaged applications in all three modes. The verifier requires all 21 codes and checks the JSON fields, counts and elapsed sums against the two independent metric exports and the observed client results.
 
 For a canary, compare the controller's `elapsed_ns` to the caller's `canary_ns` fields and the complete client round trip. The controller interval is part of the call. Adding them double counts time. The [TLS benchmark](tls-measurements.md#results) ran with metrics enabled and logging disabled. To measure logging overhead, repeat the same workload with your own sink, filters and queue capacity.
+
+## Managed upgrades
+
+The [management steps](telemetry.md#managed-upgrades) use `LH100` for completed controls and `LH101` for failures. Check `LH111` for phase changes and `LH113` for candidate health. A failed `manage_confirm` must leave the source closed. Inspect the coordinator's owner and repeat the acknowledgement query. Keep this bounded event stream separate from the supervisor's persistent authorization and ownership record.
 
 ## Worker groups
 

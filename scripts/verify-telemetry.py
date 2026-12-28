@@ -355,9 +355,52 @@ def verify(app, mode, logging):
         assert not logs and '"code":"LH' not in run.stderr
 
 
+def managed():
+    """One signed B image, two decisions and three host observation profiles."""
+    for revoke in (False, True):
+        args = ["b/managed", "staging", "public.key", "signature"]
+        if revoke:
+            args.append("--revoke")
+        baseline = subprocess.run(["a/managed", *args], capture_output=True, text=True,
+                                  check=True, timeout=30)
+        assert not baseline.stderr, baseline.stderr
+        print(baseline.stdout, end="", flush=True)
+        for profile in ("telemetry", "logging"):
+            run = subprocess.run([f"a/managed-{profile}", *args], capture_output=True,
+                                 text=True, check=True, timeout=30)
+            assert run.stdout == baseline.stdout, (run.stdout, baseline.stdout)
+            [metrics] = re.findall(r"^# BEGIN source\n(.*?)^# END source$", run.stderr, re.M | re.S)
+            source = parse(metrics)
+            check(source, "requests_total", Counter(source=2 + int(revoke), candidate=4))
+            attempts = dict(manage_upload=4, manage_prepare=2, manage_advance=5,
+                            manage_inspect=5 if revoke else 6, manage_pause=1,
+                            manage_rollback=1 if revoke else 2, manage_promote=1)
+            errors = dict(manage_upload=2, manage_advance=2)
+            if revoke:
+                errors.update(manage_promote=1)
+            else:
+                attempts.update(manage_confirm=2)
+                errors.update(manage_confirm=1, manage_rollback=1)
+            for name, wanted in (("control_duration_nanoseconds_count", attempts),
+                                 ("control_errors_total", errors)):
+                actual = {k: v for k, v in source[name].items() if k.startswith("manage_") and v}
+                assert actual == wanted, (name, actual, wanted)
+            logs = log_blocks(run.stderr)
+            if profile == "logging":
+                [(role, body)] = logs
+                assert role == "source"
+                verify_logs(source, body)
+            else:
+                assert not logs
+    print("Managed decisions matched telemetry and structured events")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("The verifier requires Python assertions")
+    if sys.argv[1:] == ["managed"]:
+        managed()
+        sys.exit(0)
     if sys.argv[1:] not in (["telemetry"], ["logging"]):
         raise SystemExit("Select telemetry or logging")
     logging = sys.argv[1] == "logging"

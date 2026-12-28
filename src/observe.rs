@@ -18,6 +18,22 @@ pub(crate) enum Step {
     FlushPending,
     #[cfg(feature = "telemetry")]
     StartRollout,
+    #[cfg(feature = "management")]
+    ManageUpload,
+    #[cfg(feature = "management")]
+    ManagePrepare,
+    #[cfg(feature = "management")]
+    ManageAdvance,
+    #[cfg(feature = "management")]
+    ManagePause,
+    #[cfg(feature = "management")]
+    ManageRollback,
+    #[cfg(feature = "management")]
+    ManagePromote,
+    #[cfg(feature = "management")]
+    ManageConfirm,
+    #[cfg(feature = "management")]
+    ManageInspect,
     Register,
     Preview,
     Advance,

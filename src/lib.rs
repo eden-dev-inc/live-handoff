@@ -37,6 +37,9 @@
 //! To move handlers before transferring ownership, opt into [`rollout`].
 //! It selects a build at each request boundary while the original host keeps
 //! the connections and stores. An ordinary [`Upgrade`] uses no rollout state.
+//! With the opt-in `management` feature, use `management::Coordinator` to verify
+//! a signed release, warm the candidate, manage waves and transfer TCP to
+//! the same process. Your service supplies authenticated management calls.
 //! Enable the optional `telemetry` feature and construct controllers through
 //! `telemetry::Telemetry` to record metrics in an application-owned runtime.
 //! The `logging` feature includes those metrics and exposes a bounded queue
@@ -56,6 +59,8 @@ pub use upgrade::cache;
 mod flow;
 mod gate;
 pub mod groups;
+#[cfg(feature = "management")]
+pub mod management;
 mod observe;
 pub mod rollout;
 #[cfg(feature = "telemetry")]

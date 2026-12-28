@@ -16,7 +16,7 @@ The [verifier](../scripts/verify-package.sh) builds four external programs. Each
 | Build | Dependency | Required evidence |
 | --- | --- | --- |
 | A | [Registry 0.6.6](https://crates.io/crates/live-handoff/0.6.6) | Lockfile and archive SHA-256 `9d11d65a4cdd6e87025af8d051c73d37db91bc8647da3c499f181ffc4fd886c7` |
-| B | 0.7.0 from this checkout | Clean Git revision and SHA-256 printed for the exact candidate archive |
+| B | 0.8.0 from this checkout | Clean Git revision and SHA-256 printed for the exact candidate archive |
 
 The check requires a clean checkout and matches its Git revision to the candidate’s packaged source metadata. It compares the resolved features, version, origin and source files with each archive. It expects Cargo's normal crates.io cache layout. Keep the source revision, both archive digests, four worker digests and the directional results together. A new build or feature set needs its own check.
 
@@ -26,7 +26,7 @@ The full `bash scripts/verify-package.sh` includes this test and the existing sa
 
 The [supervisor](../tests/versions/check.py) repeats **A → B → fresh A** three times on one connected peer for each row. Every receiving process is new, including the ones expected to refuse. Before each move the supervisor tries a deliberately incompatible profile and requires a response from the current owner. Each successful move requires a fresh operation, the expected process exit and an answer from the approved executable. The peer checks every sequence number, process ID and build version. No request retries or reconnects are available.
 
-| Connection and profile | 0.6.6 → 0.7.0 | 0.7.0 → 0.6.6 | Replies on the same peer |
+| Connection and profile | 0.6.6 → 0.8.0 | 0.8.0 → 0.6.6 | Replies on the same peer |
 | --- | --- | --- | ---: |
 | Accepted TCP, server shape, profile 1 | 3 moves, 3 refusals | 3 moves, 3 refusals | 13 |
 | Enrolled TLS 1.3 server, idle | 3 moves, 3 refusals | 3 moves, 3 refusals | 19 |
