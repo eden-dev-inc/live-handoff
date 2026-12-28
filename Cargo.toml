@@ -1,6 +1,6 @@
 [package]
 name = "live-handoff"
-version = "0.7.0"
+version = "0.8.0"
 build = "rustls/build.rs"
 edition = "2024"
 rust-version = "1.93"
@@ -26,6 +26,8 @@ include = [
     "verification/promotion/*.lean", "verification/promotion/*.json",
     "verification/capacity/README.md", "verification/capacity/verify.py",
     "verification/capacity/*.lean", "verification/capacity/*.json",
+    "verification/admission/README.md", "verification/admission/verify.py",
+    "verification/admission/*.lean", "verification/admission/*.json",
     "verification/limits/README.md", "verification/limits/verify.py",
     "verification/limits/*.lean", "verification/limits/*.json",
     "verification/progress/README.md", "verification/progress/verify.py",
@@ -43,6 +45,7 @@ resolver = "3"
 
 [features]
 default = []
+management = ["dep:aws-lc-rs", "rustix/fs", "rustix/process"]
 tls = [
     "dep:aws-lc-rs", "dep:pki-types", "dep:subtle", "dep:webpki", "dep:zeroize",
     "rustix/event", "rustix/process",
@@ -50,6 +53,10 @@ tls = [
 shardmap = ["dep:shardmap"]
 telemetry = ["dep:fast-telemetry"]
 logging = ["telemetry", "dep:eden_logger"]
+
+[[example]]
+name = "managed"
+required-features = ["management"]
 
 [[example]]
 name = "tls"

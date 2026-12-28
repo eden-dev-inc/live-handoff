@@ -15,6 +15,8 @@ In the private channel, share the full Git commit or crate version, enabled feat
 
 ## Scope
 
+For [managed upgrades](docs/management.md), describe the affected step and whether the transfer was committed. The service authenticates callers, pins the release verification key and owns its private staging directory and process supervision. Keep uploaded executables, signing material, operator identities and machine paths out of reports.
+
 Live Handoff supports Linux x86-64 and cooperating processes. The service launches its own trusted, compatible successor. The host chooses the executable, enforces local access policy, supervises processes and validates application state. Include the versions of both applications if a report depends on a particular pair.
 
 For [TLS handoff](docs/tls.md), include the Live Handoff version and both worker build identifiers, the enabled features, the role and the last confirmed phase. Keep certificate material, private keys, connection state and payloads out of reports. Report issues specific to this fork here. Follow [upstream reporting instructions](https://github.com/rustls/rustls/security/policy) for issues that also affect upstream rustls.

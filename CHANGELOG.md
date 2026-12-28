@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.8.0
+
+The optional [management API](docs/management.md) accepts a signed native release, warms one candidate and routes selected requests to it. Roll back before commitment or promote that same process through the TCP handoff. The [two-build example](examples/managed.rs) exercises a health pause, rollback with 256 open connections, revoked permission and confirmation recovery. The [admission proof](verification/admission/README.md) checks both increasing numbers. A matching pre-commit cancellation now returns `ConnectionAborted` to the waiting worker. [PR #15](https://github.com/eden-dev-inc/live-handoff/pull/15)
+
 ### 0.7.0
 
 [Check an upgrade and return](docs/versions.md) between registry 0.6.6 and the candidate package. The verifier follows one TCP connection and one mutually authenticated TLS connection per role through three round trips. Each move first tests refusal on an incompatible profile. A return starts a fresh process of the earlier build. [PR #14](https://github.com/eden-dev-inc/live-handoff/pull/14)

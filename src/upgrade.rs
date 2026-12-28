@@ -123,12 +123,17 @@ impl Upgrade {
 
     fn start_transport(
         &mut self,
-        mut command: Command,
+        command: Command,
         op: Operation,
         budget: Duration,
         end: Instant,
         offer: u8,
     ) -> io::Result<Prepared<'_>> {
+        self.reserve(op, budget)?;
+        Ok(Standby::launch(command, op, offer, end)?.attach(self, end))
+    }
+
+    fn reserve(&mut self, op: Operation, budget: Duration) -> io::Result<()> {
         op.validate()?;
         let prior = self.status();
         if prior.owner != Owner::Source || prior.operation.is_some_and(|id| op.id <= id) {
@@ -146,28 +151,83 @@ impl Upgrade {
         if prior.policy != Connections::Handoff && self.listener.is_none() {
             return Err(invalid("drain and recycle require a reconnect listener"));
         }
+        let mut state = self.gate.lock();
+        state.report.operation = Some(op.id);
+        state.report.drained = 0;
+        state.report.unresolved = 0;
+        state.report.elapsed = Duration::ZERO;
+        Ok(())
+    }
+}
+
+// READY proves the child has initialized. There is no borrow of the serving
+// gate, no socket transfer and no admission pause until attach and stage.
+pub(crate) struct Standby {
+    op: Operation,
+    channel: Option<Channel>,
+    child: Option<Child>,
+}
+
+impl Standby {
+    pub(crate) fn launch(
+        mut command: Command,
+        op: Operation,
+        offer: u8,
+        end: Instant,
+    ) -> io::Result<Self> {
         let (source, target) = Channel::pair()?;
-        {
-            let mut state = self.gate.lock();
-            state.report.operation = Some(op.id);
-            state.report.drained = 0;
-            state.report.unresolved = 0;
-            state.report.elapsed = Duration::ZERO;
-        }
+        wire::remaining(end)?;
         let child = command.stdin(Stdio::from(target)).spawn()?;
         drop(command);
-        let prepared = Prepared {
-            source: self,
+        let pending = Self {
             op,
             channel: Some(source),
             child: Some(child),
+        };
+        let channel = pending.channel.as_ref().expect("live offer");
+        channel.send(op, offer, end)?;
+        channel.expect(op, wire::READY, end)?;
+        Ok(pending)
+    }
+
+    fn attach(mut self, source: &mut Upgrade, end: Instant) -> Prepared<'_> {
+        Prepared {
+            source,
+            op: self.op,
+            channel: self.channel.take(),
+            child: self.child.take(),
             end,
             #[cfg(feature = "telemetry")]
             awaiting_decision: false,
-        };
-        prepared.channel().send(op, offer, end)?;
-        prepared.channel().expect(op, wire::READY, end)?;
+        }
+    }
+
+    #[cfg(feature = "management")]
+    pub(crate) fn running(&mut self) -> io::Result<bool> {
+        Ok(self
+            .child
+            .as_mut()
+            .expect("live offer")
+            .try_wait()?
+            .is_none())
+    }
+
+    #[cfg(feature = "management")]
+    pub(crate) fn stage(self, source: &mut Upgrade, end: Instant) -> io::Result<Prepared<'_>> {
+        source.reserve(self.op, wire::remaining(end)?)?;
+        let mut prepared = self.attach(source, end);
+        prepared.stage()?;
+        prepared.await_ready()?;
         Ok(prepared)
+    }
+}
+
+impl Drop for Standby {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.take() {
+            cancel(self.channel.take(), self.op);
+            reap(child);
+        }
     }
 }
 
@@ -282,7 +342,7 @@ impl Prepared<'_> {
 
 impl Drop for Prepared<'_> {
     fn drop(&mut self) {
-        let Some(mut child) = self.child.take() else {
+        let Some(child) = self.child.take() else {
             return;
         };
         #[cfg(feature = "telemetry")]
@@ -291,27 +351,33 @@ impl Drop for Prepared<'_> {
         {
             metrics.aborted();
         }
-        if let Some(channel) = self.channel.take()
-            && self.source.status().owner == Owner::Source
-        {
-            let _ = channel.send(
-                self.op,
-                wire::ABORT,
-                Instant::now() + Duration::from_millis(10),
-            );
-        }
+        let channel = self
+            .channel
+            .take()
+            .filter(|_| self.source.status().owner == Owner::Source);
+        cancel(channel, self.op);
         self.source.gate.reopen();
-        // Give our own uncommitted child a chance to exit cleanly on abort/EOF.
-        let end = Instant::now() + Duration::from_millis(100);
-        while Instant::now() < end {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(2));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+        reap(child);
     }
+}
+
+fn cancel(channel: Option<Channel>, op: Operation) {
+    if let Some(channel) = channel {
+        let _ = channel.send(op, wire::ABORT, Instant::now() + Duration::from_millis(10));
+    }
+}
+
+fn reap(mut child: Child) {
+    // Give our own uncommitted child a chance to exit cleanly on abort/EOF.
+    let end = Instant::now() + Duration::from_millis(100);
+    while Instant::now() < end {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl Committed {

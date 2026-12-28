@@ -37,6 +37,34 @@ fn healthy(r: &Rollout, peer: &mut Member) {
 }
 
 #[test]
+#[cfg(feature = "management")]
+fn worker_exit_fences_sealed_transfers_but_cannot_revoke_a_restored_source() {
+    let r = rollout();
+    let mut peer = r.register(None).expect("peer");
+    r.advance(&Wave::BlueGreen).expect("all");
+    healthy(&r, &mut peer);
+    let held = peer.begin().expect("active candidate");
+    r.seal().expect("seal");
+    assert_eq!(r.promote(FINAL), Err(Refusal::InFlight));
+    assert!(r.candidate_busy());
+    r.candidate_exited();
+    assert_eq!(r.status().phase, Phase::Fenced);
+    held.finish(Failed);
+    assert!(!r.candidate_busy());
+    assert!(r.promote(FINAL).is_err());
+
+    let r = rollout();
+    let mut peer = r.register(None).expect("source");
+    r.rollback().expect("restore");
+    let held = peer.begin().expect("still serving");
+    assert!(!r.candidate_busy());
+    r.candidate_exited();
+    held.finish(Success);
+    assert_eq!(r.status().phase, Phase::RolledBack);
+    exchange(&mut peer, Source);
+}
+
+#[test]
 fn invalid_inputs_never_start_a_wave() {
     let until = Instant::now() + Duration::from_secs(120);
     for bad in [

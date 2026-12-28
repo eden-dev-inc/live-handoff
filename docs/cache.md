@@ -35,7 +35,7 @@ telemetry = ["live-handoff/telemetry"]
 logging = ["telemetry", "live-handoff/logging"]
 
 [dependencies]
-live-handoff = { version = "=0.7.0", features = ["shardmap"] }
+live-handoff = { version = "=0.8.0", features = ["shardmap"] }
 TOML
 cargo run -- handoff
 cargo run --locked -- interrupt

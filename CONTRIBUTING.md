@@ -16,6 +16,7 @@ python3 -IB tests/verification.py
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo test --locked --features management
 cargo test --locked --features tls
 cargo test --locked --features telemetry
 cargo test --locked --features logging
@@ -33,9 +34,11 @@ Run `bash scripts/verify-package.sh --canary` from a clean checkout for just the
 
 The full verifier also [checks the release pair](docs/versions.md). Use `bash scripts/verify-package.sh --versions` with rustfmt and OpenSSL to repeat just that comparison. Keep the previous registry version and its reviewed checksum together when changing the baseline. Recheck each direction before recommending a move.
 
-The source checks compare the reviewed inputs without running Lean. If the Rust or proof inputs change, review the statement, update the affected pins and reproduce the corresponding [worker limit](verification/capacity/README.md), [queue limits](verification/limits/README.md), [output progress](verification/progress/README.md), [identity](verification/identity/README.md), [promotion](verification/promotion/README.md), [routing](verification/routing/README.md), [confirmation](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) or [TLS](verification/tls/README.md) proof. Before release, run the [full verification command](verification/README.md) on the exact unpacked crate. It runs all eight proofs and ten deliberate failures. Keep generated receipts and build paths private. No proof tool is needed by library consumers.
+The source checks compare the reviewed inputs without running Lean. If the Rust or proof inputs change, review the statement, update the affected pins and reproduce the corresponding [worker limit](verification/capacity/README.md), [queue limits](verification/limits/README.md), [output progress](verification/progress/README.md), [identity](verification/identity/README.md), [promotion](verification/promotion/README.md), [routing](verification/routing/README.md), [confirmation](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/confirmation/README.md) or [TLS](verification/tls/README.md) proof. Before release, run the [full verification command](verification/README.md) on the exact unpacked crate. It runs all nine proofs and twelve deliberate failures. Keep generated receipts and build paths private. No proof tool is needed by library consumers.
 
 Explain changes to compatibility or recovery. Avoid new dependencies on the ordinary read and write path. The verification workflow runs on GitHub-hosted Linux with read-only repository access. Pull requests from forks run the checks without uploading a review archive.
+
+Run `bash scripts/verify-package.sh --managed` with OpenSSL 3 to exercise the signed [management API](docs/management.md) from two packaged applications. The 256-connection rollback in the managed and full checks needs room for both ends of each loopback connection. Use a file descriptor limit of at least 1,024. Review the [admission proof](verification/admission/README.md) before changing how release and attempt numbers are compared.
 
 The full verifier includes the [telemetry comparison](docs/telemetry.md). Use `bash scripts/verify-package.sh --telemetry` to reproduce it. Keep the default and cache-only graphs free of fast-telemetry and Eden Logger. Add any new outcome to the packaged comparison and document its event code. Exercise typed sinks, JSON and queue pressure when changing logging.
 

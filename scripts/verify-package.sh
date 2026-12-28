@@ -16,10 +16,11 @@ else
         0:) scope=full ;;
         1:--versions) scope=versions ;;
         1:--canary) scope=canary ;;
+        1:--managed) scope=managed ;;
         1:--tls) scope=tls ;;
         1:--latency) scope=latency ;;
         1:--telemetry) scope=telemetry ;;
-        *) echo "usage: $0 [--registry] [--versions|--canary|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--registry] [--versions|--canary|--managed|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
     esac
 fi
 cd "$(dirname "$0")/.."
@@ -51,6 +52,11 @@ for md in README.md docs/policies.md docs/rollout.md docs/deploy.md docs/groups.
     rustdoc --edition 2024 --test "$md" \
         --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
 done
+if [[ "$scope" == full || "$scope" == managed ]]; then
+    cargo build --lib --locked --features management
+    rustdoc --edition 2024 --test docs/management.md \
+        --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
+fi
 if [[ "$scope" == full || "$scope" == telemetry ]]; then
     for profile in telemetry logging; do
         cargo build --lib --locked --features "$profile"
@@ -82,6 +88,11 @@ archive, stage, name, revision = sys.argv[1:]
 expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
+    "src/management.rs", "src/management/admission.rs", "src/management/artifact.rs",
+    "docs/management.md", "examples/managed.rs", "examples/common/managed_peers.rs", "tests/management.rs",
+    "verification/admission/Spec.lean", "verification/admission/Proof.lean",
+    "verification/admission/README.md", "verification/admission/verify.py",
+    "verification/admission/request.json", "verification/admission/sources.json",
     "examples/common/group_plan.rs", "examples/groups.rs",
     "src/groups.rs", "src/groups/capacity.rs", "tests/groups.rs", "docs/groups.md",
     "verification/capacity/Spec.lean", "verification/capacity/Proof.lean",
@@ -195,6 +206,7 @@ for required in (
 # Registry examples use the manifest version, including optional TLS.
 for guide, feature in (
     ("README.md", None), ("docs/cache.md", "shardmap"),
+    ("docs/management.md", "management"),
     ("docs/telemetry.md", "telemetry"), ("docs/logging.md", "logging"),
     ("docs/provenance.md", None), ("docs/tls.md", "tls"),
 ):
@@ -222,6 +234,7 @@ if pkg["license"] != "Apache-2.0" or set(manifest["dependencies"]) != {
     raise SystemExit("Unexpected package license or dependency")
 if manifest["features"] != {
     "default": [], "tls": [*(f"dep:{dep}" for dep in tls_deps), "rustix/event", "rustix/process"],
+    "management": ["dep:aws-lc-rs", "rustix/fs", "rustix/process"],
     "shardmap": ["dep:shardmap"], "telemetry": ["dep:fast-telemetry"],
     "logging": ["telemetry", "dep:eden_logger"],
 } or not all(manifest["dependencies"][d]["optional"] for d in tls_deps):
@@ -335,6 +348,9 @@ features = set(sys.argv[3].split(","))
 if "tls" in features:
     if sorted(tls) != ["aws-lc-rs", "rustls-pki-types", "rustls-webpki"]:
         raise SystemExit(f"Expected only the embedded TLS provider and PKI dependencies, got {tls}")
+elif "management" in features:
+    if tls != ["aws-lc-rs"]:
+        raise SystemExit(f"Expected only the signing provider for management, got {tls}")
 elif tls:
     raise SystemExit("TLS pulled in without opt-in")
 if local != expected:
@@ -472,6 +488,10 @@ rust-version = "1.93"
 telemetry = ["live-handoff/telemetry"]
 logging = ["telemetry", "live-handoff/logging"]
 tls = ["live-handoff/tls"]
+management = ["live-handoff/management"]
+[[example]]
+name = "managed"
+required-features = ["management"]
 [[example]]
 name = "tls"
 required-features = ["tls"]
@@ -482,6 +502,19 @@ EOF
         cd "$side"
         lock_consumer
         verify_consumer tcp
+        if [[ "$scope" == full || "$scope" == managed ]]; then
+            verify_consumer tcp management
+            cargo build --locked --offline --example managed --release --features management --target-dir "$stage/tls"
+            cp "$stage/tls/release/examples/managed" managed
+            if [[ "$side" == a ]]; then
+                for profile in telemetry logging; do
+                    verify_consumer tcp "management,$profile"
+                    cargo build --locked --offline --example managed --release --features "management,$profile" --target-dir "$stage/tls"
+                    cp "$stage/tls/release/examples/managed" "managed-$profile"
+                done
+            fi
+            if [[ "$scope" == managed ]]; then exit 0; fi
+        fi
         if [[ "$scope" == full || "$scope" == tls ]]; then
             for profile in plain telemetry logging; do
                 features=tls
@@ -523,6 +556,19 @@ EOF
         cargo tree --locked --offline --depth 1
     )
 done
+if [[ "$scope" == full || "$scope" == managed ]]; then
+    # The release signer is a separate process. Remove the throwaway key
+    # before the service handles any operator actions.
+    mkdir -m700 staging
+    openssl genpkey -algorithm ED25519 -out signing.pem
+    openssl pkey -in signing.pem -pubout -outform DER | tail -c 32 > public.key
+    a/managed --manifest b/managed > message
+    openssl pkeyutl -sign -rawin -inkey signing.pem -in message -out signature
+    rm signing.pem
+    python3 -IB "$name/scripts/verify-telemetry.py" managed
+    test -z "$(ls -A staging)"
+    if [[ "$scope" == managed ]]; then exit 0; fi
+fi
 if [[ "$scope" == full || "$scope" == tls ]]; then
     timeout 60s python3 -IB "$name/tests/tls_traffic.py"
     for profile in plain logging; do

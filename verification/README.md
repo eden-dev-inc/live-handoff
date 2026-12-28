@@ -8,6 +8,7 @@ Each proof relates a Rust function captured by Anneal to its Lean specification.
 
 | Selected function | Checked behavior | Required caller input | Edit that must fail |
 | --- | --- | --- | --- |
+| [`admission::allows`](admission/README.md) | Both the rollout ID and signed release number increase | Last reserved ID and serving release | Reuse a reserved ID or reinstall the same release |
 | [`capacity::allows`](capacity/README.md) | Another group can start exactly when both the roster and concurrency limit allow the next increment | Current issued and unresolved counts, including uncertain transfers | Admit another group when already at the limit |
 | [`limits::fits`](limits/README.md) | Three inclusive queue limits over six unsigned 64-bit values | Correct queue lengths and per-queue caps | Let one queue excuse excess on another |
 | [`progress::valid`](progress/README.md) | Pending output, write position and update size agree for the supplied output type | Correct generation and output provenance | Permit an ambiguous deferred reply |
@@ -28,7 +29,7 @@ python3 -IB verification/release.py --check-source
 python3 -IB tests/verification.py
 ```
 
-The first command checks the input hashes, selected roots and uniqueness of all ten edits. The tests check how the verifier handles invalid input. Hosted CI runs these checks from source and the package with read-only repository access. It also runs the Rust and application tests. **A successful CI run alone does not establish a kernel result.** Keep the full proof run on a separate Linux host with working bubblewrap isolation. Use reviewed source and no deployment or publishing credentials.
+The first command checks the input hashes, selected roots and uniqueness of all twelve edits. The tests check how the verifier handles invalid input. Hosted CI runs these checks from source and the package with read-only repository access. It also runs the Rust and application tests. **A successful CI run alone does not establish a kernel result.** Keep the full proof run on a separate Linux host with working bubblewrap isolation. Use reviewed source and no deployment or publishing credentials.
 
 ## Full replay
 
@@ -57,7 +58,7 @@ python3 -IB verification/release.py --archive "$ARCHIVE" \
   --sha256 "$SHA256" --revision "$REVISION" --output "$review/results"
 ```
 
-Require exit status zero and `Verified eight selected Rust decisions and rejected ten controls.` The driver compares the entire tree with the archive before and after replay. It checks the Git revision, pins, compiler, sandbox, captured sources, proof modules, theorem type and kernel replay. Every positive result must be an untainted `selected_unit_verified` receipt without proof placeholders. Each negative run changes one Rust expression in a fresh copy. It must capture that change and fail the original execution proof with the expected Lean type mismatch. A build error, timeout or missing tool fails the release check.
+Require exit status zero and `Verified nine selected Rust decisions and rejected twelve controls.` The driver compares the entire tree with the archive before and after replay. It checks the Git revision, pins, compiler, sandbox, captured sources, proof modules, theorem type and kernel replay. Every positive result must be an untainted `selected_unit_verified` receipt without proof placeholders. Each negative run changes one Rust expression in a fresh copy. It must capture that change and fail the original execution proof with the expected Lean type mismatch. A build error, timeout or missing tool fails the release check.
 
 Only a complete run writes `results/manifest.json`. Compare its revision and SHA-256 with the release record. Keep the manifest, staged inputs, compiler captures and receipts together privately. Raw artifacts may contain local paths. A copied manifest cannot replace a fresh run. For a retry, investigate the first failure and use a new output directory. Never weaken the sandbox, skip a suite or update pins simply to make a release pass.
 

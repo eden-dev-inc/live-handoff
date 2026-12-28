@@ -532,6 +532,30 @@ impl Rollout {
         s.roster(None)
     }
 
+    // Called only after admission to B has closed. A can keep serving while
+    // the supervisor waits for previously pinned B work to finish.
+    #[cfg(feature = "management")]
+    pub(crate) fn candidate_busy(&self) -> bool {
+        lock(&self.state)
+            .clients
+            .values()
+            .any(|client| client.busy && client.current == Handler::Candidate)
+    }
+
+    // Check the clock and phase under the same lock as the decision. A late
+    // observation of B's exit cannot fence an already restored source.
+    #[cfg(feature = "management")]
+    pub(crate) fn candidate_exited(&self) {
+        let mut s = lock(&self.state);
+        s.refresh();
+        if matches!(
+            s.phase,
+            Phase::Ready | Phase::Rolling | Phase::Paused | Phase::Sealed
+        ) {
+            s.transition(Phase::Fenced);
+        }
+    }
+
     /// Preview a selection without authorizing it. An advance rechecks the
     /// live IDs, clock and health, even if this preview just succeeded.
     pub fn preview(&self, wave: &Wave) -> Result<Vec<Assignment>, Refusal> {

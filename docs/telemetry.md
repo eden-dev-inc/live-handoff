@@ -10,7 +10,7 @@ Enable metrics on the dependency in your application's `Cargo.toml`. Include `"s
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.7.0", features = ["telemetry"] }
+live-handoff = { version = "=0.8.0", features = ["telemetry"] }
 ```
 
 Register **once per runtime**, then share the handle or clone it. Repeated registration creates duplicate series. Use the re-exported fast-telemetry 0.11.0 API or pass a matching runtime the application already owns.
@@ -240,6 +240,12 @@ The verifier builds independent A and B consumers from the packaged library and 
 The [TLS benchmark](tls-measurements.md#results) records the host's pause and the peer's round trip on the same workload. In the first [16-socket worker trial](tls-16-per-worker.jsonl), the inbound workers answered 996 requests during those sockets' preflights. With one group active across 256 sockets, the promotion pause p99 was **6.868 ms**. Pooled RTT p99 was **26.987 ms** and the p99 across individual connections’ p99s was **31.893 ms**.
 
 Compare `tls_server_promote_pause` with `pause_ns` for server promotions. For request tails, compare `socket_p99_ns` across peers. Each connection has the same weight. Use `rtt_ns` for the pooled request distribution. `min_samples_per_socket` helps identify short trials in which a connection’s p99 may just be its maximum. Histogram sums divided by counts give means. For an estimated percentile, use [the bucket query](#tls-worker-steps). The [timing guide](latency.md) explains how these intervals differ from controller calls and request guards.
+
+## Managed upgrades
+
+Attach `control.with_telemetry(&metrics)` before the first [upload](management.md). Create the TCP gate with `control.upgrade(policy)`. The same handle observes management calls, routing and transfer. Use `control_duration_nanoseconds` and `control_errors_total` with the fixed labels `manage_upload`, `manage_prepare`, `manage_inspect`, `manage_advance`, `manage_pause`, `manage_rollback`, `manage_promote` and `manage_confirm`.
+
+`manage_prepare` includes file checks, startup and readiness while A serves. `manage_promote` includes the nested transfer steps. Avoid adding nested durations together. Measure client round trips and individual socket pauses separately. The management history retains up to 64 accepted transitions in memory. Export it separately if needed. Metric labels never include a release, signature, deployment ID or operator.
 
 ## Worker group scheduling
 
