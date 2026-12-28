@@ -39,7 +39,7 @@ if [[ -d .git || -f .git ]]; then
 fi
 cargo build --lib --locked
 cargo fetch --locked
-for md in README.md docs/policies.md docs/rollout.md docs/deploy.md; do
+for md in README.md docs/policies.md docs/rollout.md docs/deploy.md docs/groups.md; do
     rustdoc --edition 2024 --test "$md" \
         --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
 done
@@ -74,6 +74,11 @@ archive, stage, name, revision = sys.argv[1:]
 expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
+    "examples/common/group_plan.rs",
+    "src/groups.rs", "src/groups/capacity.rs", "tests/groups.rs", "docs/groups.md",
+    "verification/capacity/Spec.lean", "verification/capacity/Proof.lean",
+    "verification/capacity/README.md", "verification/capacity/verify.py",
+    "verification/capacity/request.json", "verification/capacity/sources.json",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
     "examples/common/tls_recovery.rs", "tests/tls_recovery.py",
     "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
@@ -426,7 +431,7 @@ fi
 if [[ "$scope" == full ]]; then
     # Check overlap and ownership on both sides without imposing a CI timing target.
     timeout 180s python3 -I "$name/scripts/measure-tls.py" load-a/worker load-b/worker \
-        --connections 1 8 --group-size 4 --trials 1 --check-slow
+        --connections 1 12 --group-size 4 --max-active 2 --trials 1 --check-slow --check-groups
 fi
 if [[ "$scope" == tls ]]; then exit 0; fi
 a=$stage/a/target/release/examples

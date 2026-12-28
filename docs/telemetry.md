@@ -10,7 +10,7 @@ Enable metrics on the dependency in your application's `Cargo.toml`. Include `"s
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.6.6", features = ["telemetry"] }
+live-handoff = { version = "=0.7.0-rc.1", features = ["telemetry"] }
 ```
 
 Register **once per runtime**, then share the handle or clone it. Repeated registration creates duplicate series. Use the re-exported fast-telemetry 0.11.0 API or pass a matching runtime the application already owns.
@@ -240,3 +240,7 @@ The verifier builds independent A and B consumers from the packaged library and 
 The [TLS benchmark](tls-measurements.md#results) records the host's pause and the peer's round trip on the same workload. In the first [16-socket worker trial](tls-16-per-worker.jsonl), the inbound workers answered 876 requests during those sockets' preflights. Across 256 sockets the promotion pause p99 was **5.292 ms**. The pooled request p99 was **31.722 ms** in the same trial.
 
 Compare `tls_server_promote_pause` with `pause_ns` for server promotions. Use `rtt_ns` for the peer's wait. Histogram sums divided by counts give means. For an estimated percentile, use [the bucket query](#tls-worker-steps). The [timing guide](latency.md) explains how these intervals differ from controller calls and request guards.
+
+## Worker group scheduling
+
+Create a [plan](groups.md) with `metrics.schedule(operations, limit)`. The fixed `step` labels are `group_plan`, `group_start`, `group_commit`, `group_restored`, `group_unconfirmed`, `group_activated` and `group_stopped`. A poll that finds no slot records nothing. The commit step records the supervisor's decision to permit commit. It cannot attest to activation. These histograms time controller calls only. Continue measuring socket pauses separately. Failed calls increment `control_errors_total` for the same step.

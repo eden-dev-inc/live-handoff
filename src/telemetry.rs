@@ -275,6 +275,22 @@ impl Telemetry {
         self.0.export_prometheus(output);
     }
 
+    /// Plan independent worker transfers with fixed control labels.
+    ///
+    /// The same [limits and operation rules](crate::groups::Schedule::new)
+    /// apply as for a plain scheduler. No operation identifiers are exported.
+    pub fn schedule(
+        &self,
+        operations: impl IntoIterator<Item = Operation>,
+        limit: usize,
+    ) -> Result<crate::groups::Schedule, crate::groups::Error> {
+        self.measure(Step::GroupPlan, || {
+            let mut plan = crate::groups::Schedule::new(operations, limit)?;
+            plan.observer = Observer(Some(self.clone()));
+            Ok(plan)
+        })
+    }
+
     /// Create an instrumented [`Rollout`] with the usual validity checks.
     pub fn rollout(
         &self,

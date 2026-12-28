@@ -69,7 +69,7 @@ At 256 open connections, the source held one request in the first group for at l
 | 64 | client | slow | 2,203 | 0 / 63 | 14.834 | 96.385 |
 | 64 | client | slow-rollback | 2,016 | 63 / 63 | 3.425 | 111.647 |
 
-Use [live preparation](tls.md#authenticate-while-serving) to keep serving while a replacement starts. Smaller groups limit how many sockets share a worker's exit. This driver advances one group at a time, so a delay in the first group also postpones the next group's start.
+Use [live preparation](tls.md#authenticate-while-serving) to keep serving while a replacement starts. Smaller groups limit how many sockets share a worker's exit. The recorded runs advanced one group at a time, so a delay in the first group also postpones the next group's start.
 
 ## Inputs and data
 
@@ -115,13 +115,13 @@ In a transitioning group the dispatcher polls for readable owners between contro
 | `slow` | Hold one final application request open for 250 ms. A keeps serving its neighbors until that request finishes, then promotes the group. |
 | `slow-rollback` | Apply the same delay but let the other connections roll back and resume independently during it. |
 
-The two slow probes run once per role at 256 connections on the last member of the first group. The remaining groups run the corresponding ordinary action. Only one group changes at a time. The supervisor starts the next group after seeing **two** post-decision replies on every socket in the current group. The [functional ownership test](tls.md#try-both-roles) separately holds A alive for 50 ms after commit. The timing driver has no such hold.
+The two slow probes run once per role at 256 connections on the last member of the first group. The remaining groups run the corresponding ordinary action. The default is one active group. Use [the supervisor example](groups.md) with `--max-active 2` to overlap independent groups. Each slot becomes reusable after **two** post-decision replies on every socket in that group. Add `--check-groups` for the synchronized `held` and `held-rollback` probes. The [functional ownership test](tls.md#try-both-roles) separately holds A alive for 50 ms after commit. The timing driver has no such hold.
 
-At 4,096 connections and group size 64, allow for 64 pairs of processes, up to 64 receiver threads and four source lanes in the active group, plus the driver and launch tools. The driver needs over 4,500 file descriptors and can raise its soft limit up to its existing hard limit. A smaller group reduces the shared exit dependency and requires more processes.
+At 4,096 connections and group size 64, allow for 64 pairs of processes, up to 64 receiver threads and four source lanes per active group, plus the scheduler, driver and launch tools. The driver needs over 4,500 file descriptors and can raise its soft limit up to its existing hard limit. A smaller group reduces the shared exit dependency and requires more processes.
 
 ## Interpret the samples
 
-The driver emits JSON lines. Schema 2 starts each run with both executable digests, peer versions, CPU and descriptor limits and warmup count. All fields ending in `_ns` use nanoseconds. The four entries of each distribution are **p50, p95, p99 and maximum** by nearest rank. Keep the following clocks separate.
+The driver emits JSON lines. Schema 3 adds `max_active` and the observed `peak_active` to the original schema 2 timing records. Both schemas start each run with both executable digests, peer versions, CPU and descriptor limits and warmup count. All fields ending in `_ns` use nanoseconds. The four entries of each distribution are **p50, p95, p99 and maximum** by nearest rank. Keep the following clocks separate.
 
 | Field | Population and interval |
 | --- | --- |
@@ -134,7 +134,7 @@ The driver emits JSON lines. Schema 2 starts each run with both executable diges
 | `decision_ns`, `exit_ns`, `activate_ns` | Per-socket time from parking through the source decision, B's wait for source exit and B's installation time, respectively. Only promotions have the last two. |
 | `cleanup_ns` | One interval per retired worker to reap it and close its supervisor channel after the traffic window. Required source exit stays inside each promotion pause. |
 | `first_after_ns`, `first_after_rtt_ns` | Time from that group's command to each socket's first post-decision reply, and the actual round trip of that request. `neighbors_first_after_ns` restricts the former to the first group's other members. |
-| `wave_ns`, `window_ns` | The ordered list of group durations and the entire observation window from the first command through the final group's second replies. Both include live preparation. |
+| `wave_ns`, `window_ns` | Group durations in roster order (which can overlap), and the entire observation window from the first command through the final group's second replies. Both include live preparation. |
 
 The driver and both workers use the same Linux `CLOCK_MONOTONIC` in one time namespace for cross-process intervals. The supervisor pairs events by enrollment order. It rejects missing, inverted or double-owner timelines. A worker reports its own [control steps](telemetry.md#tls-worker-steps) with a local monotonic timer. `*_sum_ns` sums one step across a trial. The steps overlap. Do not add the sums or subtract setup from a client's wait.
 

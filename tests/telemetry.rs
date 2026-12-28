@@ -204,3 +204,50 @@ fn tls_setup_and_terminal_failures_cannot_inflate_completed_pauses() {
         assert_eq!(read("errors_total"), failures);
     }
 }
+
+#[test]
+fn worker_groups_record_only_fixed_step_labels() -> Result<(), live_handoff::groups::Error> {
+    use live_handoff::groups::Event;
+
+    let runtime = Runtime::new(Default::default());
+    let metrics = Telemetry::register(&runtime);
+    let mut plan = metrics.schedule(
+        (0..3).map(|n| Operation {
+            id: OP.id + n,
+            ..OP
+        }),
+        2,
+    )?;
+    let slow = plan.start().expect("slow");
+    let ready = plan.start().expect("fast");
+    assert!(plan.start().is_none());
+    plan.record(ready, Event::BeginCommit)?;
+    plan.record(ready, Event::Unconfirmed)?;
+    assert!(plan.record(ready, Event::Restored).is_err());
+    plan.record(ready, Event::Activated)?;
+    let last = plan.start().expect("replacement");
+    plan.record(last, Event::Stopped)?;
+    plan.record(slow, Event::Restored)?;
+    assert!(plan.is_finished());
+    let observed = snapshot(&runtime, &metrics);
+    for (step, count, errors) in [
+        ("plan", 1, 0),
+        ("start", 3, 0),
+        ("commit", 1, 0),
+        ("unconfirmed", 1, 0),
+        ("activated", 1, 0),
+        ("restored", 2, 1),
+        ("stopped", 1, 0),
+    ] {
+        let label = format!("{{step=\"group_{step}\"}}");
+        assert_eq!(
+            observed[&format!("live_handoff_control_duration_nanoseconds_count{label}")],
+            count
+        );
+        assert_eq!(
+            observed[&format!("live_handoff_control_errors_total{label}")],
+            errors
+        );
+    }
+    Ok(())
+}

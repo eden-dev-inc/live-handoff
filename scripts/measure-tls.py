@@ -10,6 +10,7 @@ import argparse
 from array import array
 import contextlib
 import hashlib
+import heapq
 import json
 import math
 import os
@@ -31,7 +32,7 @@ metrics = fixture["metrics"]
 POLICY = hashlib.sha256(b"loopback/echo/1").digest()
 STOP = (2**64 - 1).to_bytes(8, "big")
 WARMUP = 8
-ROLLBACK = {"rollback", "slow-rollback"}
+ROLLBACK = {"rollback", "slow-rollback", "held-rollback"}
 
 
 def quantiles(values):
@@ -214,9 +215,12 @@ class Group:
                 if right["exit_ns"] + right["activate_ns"] > peer.phases["pause_ns"]:
                     raise RuntimeError("exit or activation outside pause")
             durations.extend(struct.pack("!Q", peer.phases["pause_ns"]))
-        if self.mode.startswith("slow"):
+        if self.mode.startswith(("slow", "held")):
             slow = source[-1]
-            if not (slow["slow_start"] and slow["slow_end"] - slow["slow_start"] >= 250_000_000
+            minimum = 250_000_000 if self.mode.startswith("slow") else 1
+            if self.mode.startswith("held"):
+                self.hold = (slow["slow_start"], slow["slow_end"])
+            if not (slow["slow_start"] and slow["slow_end"] - slow["slow_start"] >= minimum
                     and slow["parked"] >= slow["slow_end"]):
                 raise RuntimeError("missing slow request")
             totals["sibling_replies_during_slow"] = sum(s["during_slow"] for s in source[:-1])
@@ -291,11 +295,93 @@ def read_times(host, count):
     return [dict(zip(fields, values, strict=True)) for values in record.iter_unpack(data)]
 
 
-def drive(selector, groups, targets, row):
+@contextlib.contextmanager
+def scheduler(binary, count, limit):
+    """The packaged Rust controller issues slots and checks every outcome."""
+    host, child = socket.socketpair()
+    with host, child:
+        host.settimeout(15)
+        proc = subprocess.Popen([binary, "schedule", str(count), str(limit)], stdin=child)
+        child.close()
+        try:
+            fixture["expect"](host, b"Y")
+            yield host
+            if proc.wait(timeout=10) != 0:
+                raise RuntimeError("worker group schedule did not finish")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+class Window:
+    """Advance free groups on the second observed reply from every member."""
+
+    def __init__(self, groups, limit, plan, targets):
+        self.groups, self.limit, self.plan, self.targets = groups, limit, plan, targets
+        self.active = {}
+        self.timers = []
+        self.issued = self.finished = self.peak = 0
+        self.held = groups[0].mode.startswith("held")
+        self.durations = [0] * len(groups)
+
+    def command(self, command, index):
+        self.plan.sendall(struct.pack("!cI", command, index + 1))
+        return self.plan.recv(1)
+
+    def fill(self, *, first=False):
+        while self.issued < len(self.groups):
+            i = self.issued
+            group = self.groups[i]
+            if self.plan is not None:
+                grant = self.command(b"R" if group.mode in ROLLBACK else b"P", i)
+                if grant == b"W" and len(self.active) == self.limit:
+                    break
+                if grant != b"Y" or len(self.active) >= self.limit:
+                    raise RuntimeError("invalid scheduler grant")
+            elif len(self.active) == self.limit:
+                break
+            self.issued += 1
+            self.active[group] = i
+            self.peak = max(self.peak, len(self.active))
+            group.start(now())
+            if self.targets is not None:
+                heapq.heappush(self.timers, (group.started + self.targets[i], i))
+            if self.held and first:
+                # Start other groups only after the held worker reports
+                # actually reading its request. No sleep orders this probe.
+                break
+
+    def complete(self, group, stamp):
+        i = self.active.pop(group)
+        if self.plan is not None:
+            outcome = b"C" if group.mode in ROLLBACK else b"A"
+            if self.command(outcome, i) != b"Y":
+                raise RuntimeError("scheduler refused worker report")
+        self.finished += 1
+        group.silence = max(group.silence, stamp - max(group.started, group.sent))
+        self.durations[i] = stamp - group.started
+        if self.held and self.finished == min(2, len(self.groups) - 1):
+            if self.groups[0] not in self.active:
+                raise RuntimeError("held worker finished prematurely")
+            self.groups[0].jobs["source"][1].sendall(b"R")
+        self.fill()
+
+    def observe(self, group, stamp):
+        if group in self.active and self.targets is None and group.remaining == 0:
+            self.complete(group, stamp)
+        while self.timers and self.timers[0][0] <= stamp:
+            _, i = heapq.heappop(self.timers)
+            self.complete(self.groups[i], stamp)
+        return self.finished == len(self.groups)
+
+
+def drive(selector, groups, targets, row, *, limit=1, plan=None):
     peers = [member for group in groups for member in group.members]
     open_peers = warming = len(peers)
-    active = 0
-    durations = []
+    window = Window(groups, limit, plan, targets)
+    if window.held:
+        selector.register(groups[0].jobs["source"][1], selectors.EVENT_READ, None)
     for peer in peers:
         # There is only one small write outstanding per socket. A failed
         # send aborts this trial. Never retry a possibly partial request.
@@ -311,12 +397,17 @@ def drive(selector, groups, targets, row):
         if now() - check > 1_000_000_000:
             check = now()
             stalled = sum(check - key.data.start > 30_000_000_000
-                          for key in selector.get_map().values())
+                          for key in selector.get_map().values() if key.data is not None)
             if stalled:
                 row["timeouts"] = stalled
                 raise TimeoutError(f"{stalled} unresponsive clients")
         for key, _ in events:
             peer = key.data
+            if peer is None:
+                selector.unregister(key.fd)
+                fixture["expect"](key.fileobj, b"H")
+                window.fill()
+                continue
             measuring = bool(start and not end)
             try:
                 if peer.closing:
@@ -340,11 +431,11 @@ def drive(selector, groups, targets, row):
             if key.events != selectors.EVENT_READ:
                 selector.modify(peer.stream, selectors.EVENT_READ, peer)
             if measuring:
-                group = groups[active]
                 longest = max(longest, stamp - max(sent, start))
-                if peer.group is group:
+                group = peer.group
+                if group in window.active:
                     group.silence = max(group.silence, stamp - max(group.started, group.sent))
-                elif active == 0:
+                if group is not groups[0] and groups[0] in window.active:
                     other += 1
             if peer.sequence == WARMUP:
                 warming -= 1
@@ -356,19 +447,9 @@ def drive(selector, groups, targets, row):
             sent = peer.send()
             if not start and not warming:
                 start = now()
-                groups[0].start(start)
-            elif measuring:
-                ready = (stamp - group.started >= targets[active] if targets is not None
-                         else group.remaining == 0)
-                if ready:
-                    # A baseline wave can end on another group's reply.
-                    group.silence = max(group.silence, stamp - max(group.started, group.sent))
-                    durations.append(stamp - group.started)
-                    active += 1
-                    if active == len(groups):
-                        end = stamp
-                    else:
-                        groups[active].start(now())
+                window.fill(first=True)
+            elif measuring and window.observe(peer.group, stamp):
+                end = stamp
     if (not end or not all(p.samples and p.confirmed == p.sequence for p in peers)
             or (targets is None and any(p.after < 2 for p in peers))):
         raise RuntimeError("incomplete measurement window")
@@ -381,7 +462,7 @@ def drive(selector, groups, targets, row):
         rtt_ns=quantiles(rtt for p in peers for rtt in p.samples),
         worst_rtt_ns=quantiles(max(p.samples) for p in peers),
         worst_spacing_ns=quantiles(p.spacing for p in peers),
-        wave_ns=durations,
+        wave_ns=window.durations, peak_active=window.peak, max_active=limit,
     )
     if targets is None:
         row["first_after_ns"] = quantiles(p.first_after for p in peers)
@@ -390,7 +471,7 @@ def drive(selector, groups, targets, row):
         neighbors = groups[0].members[:-1]
         if neighbors:
             row["neighbors_first_after_ns"] = quantiles(p.first_after for p in neighbors)
-    return durations
+    return window.durations
 
 
 def check_overlap(row):
@@ -406,7 +487,7 @@ def check_overlap(row):
         raise RuntimeError("The source retired a neighbor before the delayed reply")
 
 
-def trial(builds, role, count, mode, trial_id, size, per_client, targets=None, *, check_slow=False):
+def trial(builds, role, count, mode, trial_id, size, per_client, targets=None, *, check_slow=False, limit=1):
     row = dict(role=role, connections=count, group_size=min(count, size), mode=mode,
                trial=trial_id)
     groups = []
@@ -417,24 +498,39 @@ def trial(builds, role, count, mode, trial_id, size, per_client, targets=None, *
             ctx = fixture["peer_context"](inbound)
             with socket.create_server(("127.0.0.1", 0)) as listener:
                 for start in range(0, count, size):
-                    choice = {"slow": "promote", "slow-rollback": "rollback"}.get(mode, mode) if start else mode
+                    choice = mode if not start else {
+                        "slow": "promote", "slow-rollback": "rollback",
+                        "held": "promote", "held-rollback": "promote",
+                    }.get(mode, mode)
                     group = Group(stack, builds, role, choice, len(groups), min(count - start, size))
                     groups.append(group)
                     group.enroll(stack, ctx, inbound, listener)
             # No listener is left to accept a reconnect.
-            durations = drive(selector, groups, targets, row)
+            control = (scheduler(builds[0][0], len(groups), limit) if targets is None
+                       else contextlib.nullcontext())
+            with control as plan:
+                durations = drive(selector, groups, targets, row, limit=limit, plan=plan)
+            if row["peak_active"] != min(limit, len(groups)):
+                raise RuntimeError("unexpected peak worker count")
             for group in groups:
                 group.inspect(role, row)
             peers = [member for g in groups for member in g.members]
             if mode != "baseline":
-                for phase in peers[0].phases:
-                    if phase != "live_replies":
-                        row[phase] = quantiles(p.phases[phase] for p in peers)
+                for phase in sorted({key for p in peers for key in p.phases} - {"live_replies"}):
+                    row[phase] = quantiles(p.phases[phase] for p in peers if phase in p.phases)
                 row["live_replies"] = sum(p.phases["live_replies"] for p in peers)
                 row["live_sockets"] = sum(p.phases["live_replies"] > 0 for p in peers)
                 row["cleanup_ns"] = quantiles(g.cleanup_ns for g in groups)
             if check_slow and mode in {"slow", "slow-rollback"}:
                 check_overlap(row)
+            if mode.startswith("held"):
+                begin, end = groups[0].hold
+                completed = sum(begin <= g.started and g.started + duration <= end
+                                for g, duration in zip(groups[1:], durations[1:], strict=True))
+                if completed < min(2, len(groups) - 1) or row["commits_before_slow_reply"]:
+                    raise RuntimeError("independent groups did not finish during hold")
+                row["groups_promoted_during_hold"] = completed
+                row["held_group_owner"] = "source" if mode in ROLLBACK else "successor"
             if per_client:
                 for index, p in enumerate(peers):
                     print(json.dumps(dict(index=index, samples=len(p.samples), rtt_ns=quantiles(p.samples),
@@ -467,11 +563,13 @@ def main(args):
     builds = [(p.resolve(strict=True), fixture["digest"](p)) for p in args.workers]
     if builds[0][1] == builds[1][1]:
         raise RuntimeError("the builds must differ")
-    if not (1 <= args.group_size <= 128 and 1 <= args.trials <= 100
+    if not (1 <= args.max_active <= 4096 and 1 <= args.group_size <= 128 and 1 <= args.trials <= 100
             and all(1 <= n <= 4096 for n in args.connections)):
         raise ValueError("invalid workload")
     if args.check_slow and min(args.group_size, max(args.connections)) < 2:
         raise ValueError("The slow check needs at least two connections on one source")
+    if args.check_groups and (args.max_active < 2 or max(args.connections) <= args.group_size):
+        raise ValueError("the group probe requires two slots and at least two worker groups")
     if args.per_client and not args.per_client.is_absolute():
         raise ValueError("use an absolute --per-client path outside the temporary package directory")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -482,7 +580,7 @@ def main(args):
                           openssl=ssl.OPENSSL_VERSION, python=sys.version.split()[0],
                           available_cpus=len(os.sched_getaffinity(0)),
                           nofile=resource.getrlimit(resource.RLIMIT_NOFILE)[0],
-                          warmups=WARMUP, clock="CLOCK_MONOTONIC", schema=2)), flush=True)
+                          warmups=WARMUP, clock="CLOCK_MONOTONIC", schema=3, max_active=args.max_active)), flush=True)
     os.umask(0o077)
     with contextlib.ExitStack() as stack:
         per_client = stack.enter_context(args.per_client.open("x")) if args.per_client else None
@@ -494,7 +592,7 @@ def main(args):
                 for index in range(1, args.trials + 1):
                     def run(mode, targets=None):
                         return trial(builds, role, count, mode, index, args.group_size,
-                                     per_client, targets, check_slow=args.check_slow)
+                                     per_client, targets, check_slow=args.check_slow, limit=args.max_active)
                     # Match the baseline duration to each real promotion wave.
                     schedule = run("promote")
                     run("baseline", schedule)
@@ -502,6 +600,9 @@ def main(args):
                     if index == 1 and (count == 256 or (args.check_slow and count > 1)):
                         run("slow")
                         run("slow-rollback")
+                    if index == 1 and args.check_groups and count > args.group_size:
+                        run("held")
+                        run("held-rollback")
 
 
 if __name__ == "__main__":
@@ -511,6 +612,10 @@ if __name__ == "__main__":
     parser.add_argument("workers", nargs=2, type=Path)
     parser.add_argument("--connections", nargs="+", type=int, default=[1, 256])
     parser.add_argument("--group-size", type=int, default=64)
+    parser.add_argument("--max-active", type=int, default=1,
+                        help="maximum simultaneous worker group transfers (default 1)")
+    parser.add_argument("--check-groups", action="store_true",
+                        help="hold one group until independent groups promote on the same connections")
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--roles", choices=("server", "client"), nargs="+", default=["server", "client"])
     parser.add_argument("--per-client", type=Path, help="new private file for individual distributions")

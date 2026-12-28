@@ -26,6 +26,7 @@ def exercise(inbound):
             self.started = stamp
 
     group = Trial()
+    # One group, so this check needs no external scheduler.
     group.members = []
 
     class Probe(driver["Peer"]):

@@ -3,6 +3,7 @@
 //! socket gets a separate grant and a direct worker-to-worker channel.
 #![forbid(unsafe_code)]
 
+mod group_plan;
 mod tls_fixture;
 use live_handoff::telemetry::{Telemetry, TlsOutcome, fast_telemetry::Runtime};
 use live_handoff::tls::{
@@ -154,7 +155,7 @@ fn exchange<T: Read + Write>(
     stream: &mut T,
     close: fn(&mut T),
     after: bool,
-    slow: Option<&Slot>,
+    slow: Option<(&Slot, Option<&mut UnixStream>)>,
 ) -> io::Result<bool> {
     let request = read::<8>(stream)?;
     if u64::from_be_bytes(request) == STOP {
@@ -162,10 +163,22 @@ fn exchange<T: Read + Write>(
         stream.flush()?;
         return Ok(false);
     }
-    if let Some(probe) = slow {
+    let probe = if let Some((probe, barrier)) = slow {
         probe.slow_start.store(stamp(), Relaxed);
-        thread::sleep(Duration::from_millis(250));
-    }
+        if let Some(control) = barrier {
+            // The supervisor releases this request only after observing a
+            // different group's successor answer on every original socket.
+            control.write_all(b"H")?;
+            if read::<1>(control)? != *b"R" {
+                return Err(invalid());
+            }
+        } else {
+            thread::sleep(Duration::from_millis(250));
+        }
+        Some(probe)
+    } else {
+        None
+    };
     let mut response = [0; 9];
     response[..8].copy_from_slice(&request);
     let version: u8 = env!("CARGO_PKG_VERSION_MAJOR")
@@ -174,14 +187,18 @@ fn exchange<T: Read + Write>(
     response[8] = version | if after { 128 } else { 0 };
     stream.write_all(&response)?;
     stream.flush()?;
-    if let Some(probe) = slow {
+    if let Some(probe) = probe {
         probe.slow_end.store(stamp(), Relaxed);
     }
     Ok(true)
 }
 
 impl Owner {
-    fn reply(&mut self, after: bool, slow: Option<&Slot>) -> io::Result<bool> {
+    fn reply(
+        &mut self,
+        after: bool,
+        slow: Option<(&Slot, Option<&mut UnixStream>)>,
+    ) -> io::Result<bool> {
         match self {
             Self::Inbound(s) => exchange(s.as_mut(), Server::send_close_notify, after, slow),
             Self::Outbound(c) => exchange(c.as_mut(), Client::send_close_notify, after, slow),
@@ -487,16 +504,23 @@ fn offer(
         .map(|stream| Ok((stream, approved(host)?)))
         .collect::<io::Result<Vec<_>>>()?;
     let mut lanes = warm(service, profile, config, controls)?;
-    let rollback = matches!(mode, "rollback" | "slow-rollback");
+    let rollback = matches!(mode, "rollback" | "slow-rollback" | "held-rollback");
     thread::scope(|scope| {
         let mut workers = Vec::new();
         let (tx, rx) = mpsc::channel();
-        if matches!(mode, "slow" | "slow-rollback") {
+        if matches!(mode, "slow" | "slow-rollback" | "held" | "held-rollback") {
             let last = service.slots.len() - 1;
             let mut owner = service.owners[last].take().ok_or_else(invalid)?;
             let slot = service.slots[last].clone();
+            let mut barrier = if mode.starts_with("held") {
+                let control = host.try_clone()?;
+                control.set_read_timeout(Some(TIMEOUT))?;
+                Some(control)
+            } else {
+                None
+            };
             let delayed = thread::Builder::new().spawn_scoped(scope, move || {
-                if !owner.reply(false, Some(&slot))? {
+                if !owner.reply(false, Some((&slot, barrier.as_mut())))? {
                     return Err(invalid());
                 }
                 Ok(owner)
@@ -561,7 +585,7 @@ fn receive(
     if read::<1>(host)? != *b"G" {
         return Err(invalid().into());
     }
-    let rollback = matches!(mode, "rollback" | "slow-rollback");
+    let rollback = matches!(mode, "rollback" | "slow-rollback" | "held-rollback");
     thread::scope(|scope| {
         // Each blocking receive has its own waiter until source exit.
         let (tx, rx) = mpsc::channel();
@@ -591,6 +615,14 @@ fn receive(
 }
 
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("schedule") {
+        let [count, limit]: [String; 2] = std::env::args()
+            .skip(2)
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|_| invalid())?;
+        return group_plan::run(count.parse()?, limit.parse()?);
+    }
     let [role, side, mode, group, size]: [String; 5] = std::env::args()
         .skip(1)
         .collect::<Vec<_>>()
@@ -674,7 +706,10 @@ fn main() -> Result<()> {
         host.write_all(&report)?;
         // The supervisor joins stamps only after the measurement window.
         // An exiting source never waits for this reconciliation.
-        let rollback = matches!(mode.as_str(), "rollback" | "slow-rollback");
+        let rollback = matches!(
+            mode.as_str(),
+            "rollback" | "slow-rollback" | "held-rollback"
+        );
         if source == rollback {
             let result = if rollback {
                 TlsOutcome::RolledBack

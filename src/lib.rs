@@ -31,6 +31,8 @@
 //! For an endpoint terminating TLS, enable `tls` and enroll a client or
 //! server through `live_handoff::tls` before the handshake. Its authenticated
 //! worker transfer has a separate ownership protocol and supervisor contract.
+//! A supervisor can use [`groups::Schedule`] to let independent worker pairs
+//! progress concurrently under a fixed limit, even when one request is slow.
 //!
 //! To move handlers before transferring ownership, opt into [`rollout`].
 //! It selects a build at each request boundary while the original host keeps
@@ -53,6 +55,7 @@ compile_error!("live-handoff requires Linux");
 pub use upgrade::cache;
 mod flow;
 mod gate;
+pub mod groups;
 mod observe;
 pub mod rollout;
 #[cfg(feature = "telemetry")]

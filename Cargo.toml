@@ -1,6 +1,6 @@
 [package]
 name = "live-handoff"
-version = "0.6.6"
+version = "0.7.0-rc.1"
 build = "rustls/build.rs"
 edition = "2024"
 rust-version = "1.93"
@@ -24,6 +24,8 @@ include = [
     "verification/identity/*.lean", "verification/identity/*.json",
     "verification/promotion/README.md", "verification/promotion/verify.py",
     "verification/promotion/*.lean", "verification/promotion/*.json",
+    "verification/capacity/README.md", "verification/capacity/verify.py",
+    "verification/capacity/*.lean", "verification/capacity/*.json",
     "verification/limits/README.md", "verification/limits/verify.py",
     "verification/limits/*.lean", "verification/limits/*.json",
     "verification/progress/README.md", "verification/progress/verify.py",
