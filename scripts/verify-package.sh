@@ -99,6 +99,7 @@ expected = {
     "verification/capacity/README.md", "verification/capacity/verify.py",
     "verification/capacity/request.json", "verification/capacity/sources.json",
     "docs/cache.md", "docs/memory.md", "docs/policies.md", "docs/provenance.md", "docs/recovery.md",
+    "docs/shellflip.md",
     "examples/common/tls_recovery.rs", "tests/tls_recovery.py",
     "scripts/measure-tls.py", "examples/common/tls_fixture.rs", "examples/common/tls_load.rs",
     "docs/tls-measurements.md", "docs/tls-4-per-worker.jsonl", "docs/tls-8-per-worker.jsonl",

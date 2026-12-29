@@ -77,7 +77,7 @@ In [200 loopback trials with TLS](https://github.com/eden-dev-inc/live-handoff/b
 
 ## Choose a connection policy
 
-Choose how to handle existing connections before starting an upgrade. See the [policy guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md) for complete examples.
+Compare [Live Handoff and Shellflip](docs/shellflip.md) to see which process answers the next request on an open connection. See the [policy guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md) for complete examples.
 
 | Situation | Selection |
 | --- | --- |
