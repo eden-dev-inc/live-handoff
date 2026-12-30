@@ -3,6 +3,7 @@
 
 use live_handoff::supervisor::{Phase, Supervisor, Update, Worker};
 use live_handoff::{Halves, Progress};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::env;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -31,6 +32,32 @@ fn fixture() -> io::Result<()> {
     }
     let mut worker = Worker::join(1, LIMIT * 2)?;
     match role.as_str() {
+        "queued" => {
+            assert_eq!(worker.control(LIMIT)?, Update::Accepted);
+            let mut go = [0];
+            // The test closes the second peer before allowing this worker
+            // to receive its descriptor. Its reset must stay local.
+            worker.clients()[0].stream.read_exact(&mut go)?;
+            assert_eq!(worker.control(LIMIT)?, Update::Accepted);
+            // A reset and the signal on the first socket can arrive in
+            // either order. Freeze both clients only once the reset is real.
+            let reset = &worker.clients()[1].stream;
+            let mut fds = [PollFd::new(reset, PollFlags::IN)];
+            let timeout = Timespec::try_from(LIMIT).expect("test timeout");
+            assert_eq!(poll(&mut fds, Some(&timeout))?, 1);
+            assert!(fds[0].revents().intersects(PollFlags::ERR | PollFlags::HUP));
+            assert_eq!(
+                reset.peer_addr().expect_err("reset").kind(),
+                io::ErrorKind::NotConnected
+            );
+            worker.clients()[0].stream.write_all(&go)?;
+            assert_eq!(worker.control(LIMIT)?, Update::Retire);
+            return Ok(());
+        }
+        "retained" => {
+            assert_eq!(worker.clients().len(), 2);
+            assert!(worker.clients()[1].stream.peer_addr().is_err());
+        }
         "save" => {
             assert_eq!(worker.control(LIMIT)?, Update::Accepted);
             let client = &mut worker.clients()[0];
@@ -119,6 +146,35 @@ fn seal_keeps_new_clients_on_peers_and_restores_exact_progress() -> io::Result<(
     client.write_all(b"!")?;
     client.read_exact(&mut answer)?;
     assert_eq!(answer, [b'!', 4]);
+    Ok(())
+}
+
+#[test]
+fn reset_during_dispatch_does_not_cancel_another_clients_transfer() -> io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    let (mut pool, mut acceptor) = Supervisor::new(listener, 1)?;
+    let slot = pool.start(1, launch("queued")?, LIMIT)?;
+    let peer = pool.start(2, launch("echo")?, LIMIT)?;
+    let mut retained = TcpStream::connect(address)?;
+    retained.set_read_timeout(Some(LIMIT))?;
+    assert_eq!(acceptor.accept()?, slot);
+    let _other = TcpStream::connect(address)?;
+    assert_eq!(acceptor.accept()?, peer);
+    let closed = TcpStream::connect(address)?;
+    assert_eq!(acceptor.accept()?, slot);
+    rustix::net::sockopt::set_socket_linger(&closed, Some(Duration::ZERO))?;
+    drop(closed);
+    retained.write_all(b"a")?;
+    let mut echo = [0];
+    retained.read_exact(&mut echo)?;
+    assert_eq!(echo, *b"a");
+    let ticket = pool.prepare(slot, 3, launch("retained")?, LIMIT)?;
+    assert_eq!(pool.apply(ticket)?, 2);
+    retained.write_all(b"b")?;
+    let mut answer = [0; 2];
+    retained.read_exact(&mut answer)?;
+    assert_eq!(answer, [b'b', 3]);
     Ok(())
 }
 

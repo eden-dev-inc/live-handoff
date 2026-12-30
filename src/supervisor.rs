@@ -25,8 +25,8 @@ pub use worker::{Update, Worker};
 
 use crate::flow::invalid;
 use crate::observe::{Observer, Step};
-use crate::wire::{self, Channel, deadline};
-use crate::{Endpoint, Flow, Operation, Owner, Shape};
+use crate::wire::{self, deadline};
+use crate::{Operation, Owner};
 use accept::Routes;
 use custody::Route;
 use process::Process;
@@ -42,13 +42,6 @@ const PARK: u8 = 10;
 const RETIRE: u8 = 11;
 const RESUMED: u8 = 12;
 const SERVING: u8 = 13;
-
-fn endpoint(channel: &Channel, op: Operation, end: Instant) -> io::Result<Endpoint> {
-    match channel.receive(op, Shape::Server, end)? {
-        (None, Some(Flow::Server(client))) => Ok(client),
-        _ => Err(invalid("expected one server socket")),
-    }
-}
 
 /// Exact identity of one attempt. Both processes also have their own private
 /// channel. A ticket is a correlation value, never an authorization credential.
@@ -267,7 +260,7 @@ impl Supervisor {
             let mut count = 0;
             let mut sent = Ok(());
             while worker.channel.kind(end)? == wire::STAGE {
-                let client = endpoint(&worker.channel, op, end)?;
+                let client = worker.channel.receive_endpoint(op, end)?;
                 // Drain the source even if the standby disappears. It must
                 // reach the resume barrier before a safe abort is possible.
                 sent = sent.and_then(|()| pending.next.channel.endpoint(op, &client, Some(end)));

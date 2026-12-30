@@ -66,6 +66,30 @@ fn check_tcp(fd: impl AsFd, listener: bool) -> io::Result<()> {
     Ok(())
 }
 
+// A one-shot handoff can offer an arbitrary stream. The pool only relays
+// sockets already accepted by its own listener. A peer may reset between
+// sendmsg and recvmsg, or while a checkpoint is frozen. Pass that endpoint
+// through for local disconnect handling without failing unrelated clients.
+#[derive(Clone, Copy)]
+enum Origin {
+    Offered,
+    #[cfg(feature = "supervisor")]
+    Accepted,
+}
+
+impl Origin {
+    fn check(self, stream: &TcpStream) -> io::Result<()> {
+        match stream.peer_addr() {
+            Ok(_) => Ok(()),
+            #[cfg(feature = "supervisor")]
+            Err(e) if matches!(self, Self::Accepted) && e.kind() == io::ErrorKind::NotConnected => {
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
 pub(crate) struct Channel(OwnedFd);
 
 impl Channel {
@@ -242,6 +266,7 @@ impl Channel {
             op,
             listener,
             flow.into_iter().flat_map(Flow::endpoints),
+            Origin::Offered,
             Some(end),
         )
     }
@@ -253,7 +278,16 @@ impl Channel {
         client: &Endpoint,
         end: Option<Instant>,
     ) -> io::Result<()> {
-        self.endpoints(op, None, std::iter::once(client), end)
+        self.endpoints(op, None, std::iter::once(client), Origin::Accepted, end)
+    }
+
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn receive_endpoint(&self, op: Operation, end: Instant) -> io::Result<Endpoint> {
+        let packet = self.read(STAGE, Some(op), end)?;
+        match packet.decode(Shape::Server, Origin::Accepted)? {
+            (None, Some(Flow::Server(client))) => Ok(client),
+            _ => Err(invalid("expected one server socket")),
+        }
     }
 
     #[cfg(feature = "supervisor")]
@@ -280,6 +314,7 @@ impl Channel {
         op: Operation,
         listener: Option<&TcpListener>,
         legs: impl Iterator<Item = &'a Endpoint>,
+        origin: Origin,
         end: Option<Instant>,
     ) -> io::Result<()> {
         let mut fds = Vec::new();
@@ -290,7 +325,7 @@ impl Channel {
         }
         for leg in legs {
             check_tcp(&leg.stream, false)?;
-            leg.stream.peer_addr()?;
+            origin.check(&leg.stream)?;
             fds.push(leg.stream.as_fd());
             data[1] += 1;
             let p = &leg.progress;
@@ -311,7 +346,8 @@ impl Channel {
         shape: Shape,
         end: Instant,
     ) -> io::Result<(Option<TcpListener>, Option<Flow>)> {
-        self.read(STAGE, Some(op), end)?.decode(shape)
+        self.read(STAGE, Some(op), end)?
+            .decode(shape, Origin::Offered)
     }
 }
 
@@ -337,7 +373,11 @@ fn buffer<'a>(src: &mut &'a [u8]) -> io::Result<&'a [u8]> {
 }
 
 impl Packet {
-    fn decode(self, shape: Shape) -> io::Result<(Option<TcpListener>, Option<Flow>)> {
+    fn decode(
+        self,
+        shape: Shape,
+        origin: Origin,
+    ) -> io::Result<(Option<TcpListener>, Option<Flow>)> {
         let mut src = self.bytes.as_slice();
         let [listener, legs] = take(&mut src)?;
         if listener > 1
@@ -360,7 +400,7 @@ impl Packet {
             let fd = next()?;
             check_tcp(&fd, false)?;
             let stream = TcpStream::from(fd);
-            stream.peer_addr()?;
+            origin.check(&stream)?;
             let [flags] = take(&mut src)?;
             if flags > 3 {
                 return Err(invalid("unknown half-close state"));

@@ -4,7 +4,7 @@
 
 ### 0.9.0
 
-The new optional [rolling supervisor](docs/supervisor.md) warms replacement processes under traffic. One worker can hand off its IPv4 server sockets while neighbors serve existing and new clients. The [example](examples/rolling.rs) shows a roll and return. The [failure checks](docs/supervisor.md#exercise-failures) and [admission proof](verification/custody/README.md) cover interrupted upgrades. [CPU windows](docs/telemetry.md#service-cpu-windows) compare a deployment with unchanged traffic.
+The new optional [rolling supervisor](docs/supervisor.md) warms replacement processes under traffic. One worker can hand off its IPv4 server sockets while neighbors serve existing and new clients. The [example](examples/rolling.rs) shows a roll and return. The [failure checks](docs/supervisor.md#exercise-failures) and [admission proof](verification/custody/README.md) cover interrupted upgrades. [CPU windows](docs/telemetry.md#service-cpu-windows) compare a deployment with unchanged traffic. [PR #17](https://github.com/eden-dev-inc/live-handoff/pull/17)
 
 ### 0.8.0
 

@@ -1,6 +1,6 @@
 //! Worker side of the rolling TCP protocol.
 
-use super::{PARK, RESUMED, RETIRE, SERVING, WARM, endpoint};
+use super::{PARK, RESUMED, RETIRE, SERVING, WARM};
 use crate::flow::invalid;
 use crate::wire::{self, Channel, deadline};
 use crate::{Endpoint, Operation};
@@ -56,7 +56,7 @@ impl Worker {
         channel.send(generation, wire::READY, end)?;
         let mut clients = Vec::new();
         while channel.kind(end)? == wire::STAGE {
-            clients.push(endpoint(&channel, generation, end)?);
+            clients.push(channel.receive_endpoint(generation, end)?);
         }
         channel.expect(generation, wire::PREPARED, end)?;
         channel.send(generation, wire::PREPARED, end)?;
@@ -89,7 +89,8 @@ impl Worker {
     /// safe boundary. Return `Ok(true)` to keep it or `Ok(false)` to close it.
     /// Pending output selects writable readiness. Otherwise the loop waits for
     /// input. Handle client failures locally. `WouldBlock` and `Interrupted`
-    /// preserve the endpoint. Other errors fail the whole worker.
+    /// preserve the endpoint. A disconnected client's socket error closes
+    /// only that endpoint. Other errors fail the whole worker.
     ///
     /// The callback must preserve the socket identity and store partial input
     /// and output in the checkpoint. Use a custom reactor for application work
@@ -148,6 +149,20 @@ impl Worker {
                     {
                         true
                     }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::ConnectionReset
+                                | io::ErrorKind::ConnectionAborted
+                                | io::ErrorKind::BrokenPipe
+                                | io::ErrorKind::NotConnected
+                        ) && client
+                            .stream
+                            .peer_addr()
+                            .is_err_and(|err| err.kind() == io::ErrorKind::NotConnected) =>
+                    {
+                        false
+                    }
                     Err(e) => return Err(e),
                 };
                 if !keep {
@@ -183,7 +198,7 @@ impl Worker {
     fn handle(&mut self, end: Instant) -> io::Result<Update> {
         if self.channel.kind(end)? == wire::STAGE {
             self.clients
-                .push(endpoint(&self.channel, self.generation, end)?);
+                .push(self.channel.receive_endpoint(self.generation, end)?);
             return Ok(Update::Accepted);
         }
         let next = self.channel.offer(self.generation.profile, PARK, end)?;
