@@ -27,7 +27,7 @@ def parse(exposition):
     series = defaultdict(dict)
     buckets = defaultdict(list)
     pattern = re.compile(
-        r'live_handoff_([a-z_]+)(?:\{(?:handler|selection|transition|reason|step|policy|outcome|shape|event|health)'
+        r'live_handoff_([a-z_]+)(?:\{(?:handler|selection|transition|reason|step|policy|outcome|shape|event|health|window)'
         r'="([a-z_]+)"(?:,le="(\d+|\+Inf)")?\})? (\d+)'
     )
     for line in exposition.splitlines():
@@ -251,9 +251,13 @@ def verify_logs(series, body):
         assert row["audience"] == "INTERNAL" and row["feature"] == "live_handoff"
         assert row["level"] in {"DEBUG", "INFO", "WARN", "ERROR"}
         assert type(row["observed_ns"]) is int and row["observed_ns"] >= 0
-        assert type(row["count"]) is int and row["count"] > 0
+        assert type(row["count"]) is int and row["count"] >= (0 if code == "LH160" else 1)
         value = row.get(dimension)
         events.append((code, value))
+        if code == "LH160":
+            fields.add("elapsed_ns")
+            assert type(row["elapsed_ns"]) is int and row["elapsed_ns"] > 0
+            observed["cpu_window_nanoseconds_total", value] += row["elapsed_ns"]
         for metric in metrics:
             if metric.endswith("_nanoseconds"):
                 fields.add("elapsed_ns")
@@ -355,6 +359,43 @@ def verify(app, mode, logging):
         assert not logs and '"code":"LH' not in run.stderr
 
 
+def rolling():
+    # The rolling fixture reports CPU time as a count of nanoseconds, possibly
+    # zero in a short interval. Its elapsed time must still be positive.
+    EVENTS["LH160"] = ("window", "cpu_nanoseconds_total")
+    baseline = None
+    for profile in ("plain", "telemetry", "logging"):
+        run = subprocess.run([sys.executable, "-IB", Path(__file__).with_name("measure-rolling.py"),
+                              f"a/rolling-{profile}", "b/rolling-plain", "--check"],
+                             capture_output=True, text=True, timeout=90)
+        assert run.returncode == 0, run.stderr[-2500:]
+        if profile == "plain":
+            assert not run.stderr and "256 original sockets" in run.stdout
+            baseline = run.stdout
+            print(baseline, end="")
+            continue
+        assert run.stdout == baseline
+        [metrics] = re.findall(r"^# BEGIN pool\n(.*?)^# END pool$", run.stderr, re.M | re.S)
+        pool = parse(metrics)
+        check(pool, "control_duration_nanoseconds_count",
+              dict(pool_start=3, pool_prepare=7, pool_park=6, pool_release=6,
+                   pool_recover=11, pool_abort=3, pool_stop=7))
+        check(pool, "control_errors_total",
+              dict(pool_prepare=1, pool_release=1, pool_recover=7, pool_abort=2, pool_stop=6))
+        for window in ("baseline", "rollout"):
+            assert pool["cpu_window_nanoseconds_total"][window] > 0
+            assert pool["cpu_nanoseconds_total"][window] >= 0
+        logs = log_blocks(run.stderr)
+        if profile == "logging":
+            [(role, body)] = logs
+            assert role == "pool"
+            verify_logs(pool, body)
+            assert CODES["LH160"] == 2
+        else:
+            assert not logs
+    print("Rolling decisions, CPU counters and structured events matched")
+
+
 def managed():
     """One signed B image, three scenarios and three host observation profiles."""
     for mode in ("", "--revoke", "--peers"):
@@ -413,6 +454,9 @@ def managed():
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("The verifier requires Python assertions")
+    if sys.argv[1:] == ["rolling"]:
+        rolling()
+        sys.exit(0)
     if sys.argv[1:] == ["managed"]:
         managed()
         sys.exit(0)

@@ -74,6 +74,7 @@ impl RequestFields for LogFields {
 
 #[derive(Clone, Copy)]
 pub(super) enum Event {
+    Cpu(super::CpuWindow, u64, u64),
     Control(Step, bool, u64),
     Started(Handler),
     Completed(Handler, Outcome, bool, u64),
@@ -133,6 +134,11 @@ impl Event {
             ..LogFields::default()
         };
         let (code, message, mut fields) = match self {
+            Self::Cpu(window, cpu, wall) => {
+                fields.count = cpu;
+                fields.elapsed_ns = Some(wall);
+                ("LH160", "Service CPU window measured", fields.label(window))
+            }
             Self::Control(step, ok, ns) => {
                 fields.elapsed_ns = Some(ns);
                 if ok {

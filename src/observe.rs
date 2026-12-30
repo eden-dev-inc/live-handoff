@@ -51,6 +51,20 @@ pub(crate) enum Step {
     GroupUnconfirmed,
     GroupActivated,
     GroupStopped,
+    #[cfg(feature = "supervisor")]
+    PoolStart,
+    #[cfg(feature = "supervisor")]
+    PoolPrepare,
+    #[cfg(feature = "supervisor")]
+    PoolPark,
+    #[cfg(feature = "supervisor")]
+    PoolRelease,
+    #[cfg(feature = "supervisor")]
+    PoolRecover,
+    #[cfg(feature = "supervisor")]
+    PoolAbort,
+    #[cfg(feature = "supervisor")]
+    PoolStop,
     Prepare,
     StartTransport,
     Quiesce,

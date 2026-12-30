@@ -21,8 +21,10 @@
 //! assert_eq!(upgrade.status().active, 0);
 //! ```
 //!
-//! TCP is included by default. This release supports one IPv4 server connection
-//! or proxy pair per handoff. A drain or recycle applies to the whole tracked
+//! TCP is included by default. An ordinary [`Upgrade`] moves one IPv4 server
+//! connection or proxy pair. With the opt-in `supervisor` feature, replace one
+//! worker's set of server connections while other workers serve new clients.
+//! A drain or recycle applies to the whole tracked
 //! set. The optional `shardmap` feature coordinates TCP and a retained cache
 //! with one recorded decision. On error resume only with [`Owner::Source`]
 //! and all original resources. Reconcile missing replies with [`Committed::confirm`].
@@ -63,6 +65,8 @@ pub mod groups;
 pub mod management;
 mod observe;
 pub mod rollout;
+#[cfg(feature = "supervisor")]
+pub mod supervisor;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 #[cfg(feature = "tls")]

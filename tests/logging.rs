@@ -73,6 +73,13 @@ fn typed_records_distinguish_failures_cancellations_and_refusals() {
     // Neither a plain host nor an earlier clone is silently subscribed.
     let _ = plain.rollout(OP, deadline(), LIMITS).expect("metrics only");
     assert_eq!(logs.flush(), 0);
+    handle
+        .record_cpu(
+            live_handoff::telemetry::CpuWindow::Rollout,
+            Duration::from_millis(8),
+            Duration::from_millis(40),
+        )
+        .expect("service CPU");
     let rollout = handle.rollout(OP, deadline(), LIMITS).expect("rollout");
     let mut a = rollout.register(Some(Group(12345678))).expect("A");
     let mut b = rollout.register(None).expect("B");
@@ -114,6 +121,8 @@ fn typed_records_distinguish_failures_cancellations_and_refusals() {
         assert!(matching.next().is_none(), "duplicate event");
         event
     };
+    let (_, cpu) = one("LH160", "rollout");
+    assert_eq!((cpu.count, cpu.elapsed_ns), (8_000_000, Some(40_000_000)));
     for (code, handler) in [("LH122", "source"), ("LH123", "candidate")] {
         let (level, fields) = one(code, handler);
         assert_eq!(*level, LogLevel::Warn);

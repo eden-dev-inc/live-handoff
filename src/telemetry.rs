@@ -44,6 +44,16 @@ pub use fast_telemetry;
 /// Registry scope containing all controllers attached to a handle.
 pub const SCOPE: &str = "live_handoff";
 
+/// Compare equal workloads with and without a live change.
+#[derive(Clone, Copy, Debug, DeriveLabel)]
+#[label_name = "window"]
+pub enum CpuWindow {
+    /// The workload without a deployment.
+    Baseline,
+    /// The same workload with a deployment, including preparation.
+    Rollout,
+}
+
 /// Shared counters and histograms for one application process.
 ///
 /// Only fixed labels are recorded. No socket, operation, client, group, error
@@ -150,6 +160,10 @@ pub(crate) enum GateEvent {
 #[derive(ExportMetrics)]
 #[metric_prefix = "live_handoff"]
 struct Metrics {
+    #[help = "CPU time consumed by the measured service over matched windows"]
+    cpu_nanoseconds_total: LabeledCounter<CpuWindow>,
+    #[help = "Elapsed time for the service CPU measurements"]
+    cpu_window_nanoseconds_total: LabeledCounter<CpuWindow>,
     #[help = "Rollout requests pinned to a handler before dispatch"]
     requests_started_total: LabeledCounter<Handler>,
     #[help = "Members removed from the rollout roster"]
@@ -231,6 +245,8 @@ impl Telemetry {
     pub fn register(runtime: &Runtime) -> Self {
         let shards = std::thread::available_parallelism().map_or(1, |n| n.get().min(64));
         let metrics = Metrics {
+            cpu_nanoseconds_total: LabeledCounter::new(1),
+            cpu_window_nanoseconds_total: LabeledCounter::new(1),
             requests_started_total: LabeledCounter::new(shards),
             members_removed_total: LabeledCounter::new(shards),
             health_changes_total: LabeledCounter::new(1),
@@ -273,6 +289,38 @@ impl Telemetry {
     /// The host can also use the runtime's scoped metric visitor.
     pub fn export_prometheus(&self, output: &mut String) {
         self.0.export_prometheus(output);
+    }
+
+    /// Record deltas over the same interval and return percent of one CPU.
+    /// Supply process or cgroup CPU time, including retiring workers. Keep the
+    /// same scope in both windows and subtract baseline from rollout for the
+    /// change in percentage points. Concurrent threads can exceed 100 percent.
+    pub fn record_cpu(&self, window: CpuWindow, cpu: Duration, wall: Duration) -> io::Result<f64> {
+        if wall.is_zero() || cpu.as_nanos().max(wall.as_nanos()) > isize::MAX as u128 {
+            return Err(crate::flow::invalid("invalid CPU measurement interval"));
+        }
+        self.0
+            .cpu_nanoseconds_total
+            .add(window, nanos(cpu) as isize);
+        self.0
+            .cpu_window_nanoseconds_total
+            .add(window, nanos(wall) as isize);
+        #[cfg(feature = "logging")]
+        self.log(Event::Cpu(window, nanos(cpu), nanos(wall)));
+        Ok(100.0 * cpu.as_secs_f64() / wall.as_secs_f64())
+    }
+
+    /// Observe rolling TCP worker operations without recording process or
+    /// connection identifiers. Run the acceptor on a separate thread.
+    #[cfg(feature = "supervisor")]
+    pub fn supervisor(
+        &self,
+        listener: std::net::TcpListener,
+        profile: u64,
+    ) -> io::Result<(crate::supervisor::Supervisor, crate::supervisor::Acceptor)> {
+        let (mut pool, acceptor) = crate::supervisor::Supervisor::new(listener, profile)?;
+        pool.observer = Observer(Some(self.clone()));
+        Ok((pool, acceptor))
     }
 
     /// Plan independent worker transfers with fixed control labels.

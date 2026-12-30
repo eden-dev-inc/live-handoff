@@ -96,7 +96,7 @@ impl Channel {
     }
 
     pub(crate) fn send(&self, op: Operation, kind: u8, end: Instant) -> io::Result<()> {
-        self.packet(op, kind, &[], &[], end)
+        self.packet(op, kind, &[], &[], Some(end))
     }
 
     fn packet(
@@ -105,7 +105,7 @@ impl Channel {
         kind: u8,
         bytes: &[u8],
         fds: &[BorrowedFd<'_>],
-        end: Instant,
+        end: Option<Instant>,
     ) -> io::Result<()> {
         let mut header = Vec::from(VERSION.as_slice());
         header.push(kind);
@@ -116,14 +116,25 @@ impl Channel {
         if !fds.is_empty() && !control.push(SendAncillaryMessage::ScmRights(fds)) {
             return Err(invalid("too many descriptors"));
         }
-        sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Send, Some(remaining(end)?))?;
+        let mut flags = SendFlags::NOSIGNAL;
+        if let Some(end) = end {
+            sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Send, Some(remaining(end)?))?;
+        } else {
+            flags |= SendFlags::DONTWAIT;
+        }
         let count = sendmsg(
             &self.0,
             &[IoSlice::new(&header), IoSlice::new(bytes)],
             &mut control,
-            SendFlags::NOSIGNAL,
+            flags,
         )
-        .map_err(transport)?;
+        .map_err(|e| {
+            if end.is_some() {
+                transport(e)
+            } else {
+                e.into()
+            }
+        })?;
         if count != header.len() + bytes.len() {
             return Err(invalid("incomplete local packet"));
         }
@@ -227,26 +238,68 @@ impl Channel {
         flow: Option<&Flow>,
         end: Instant,
     ) -> io::Result<()> {
+        self.endpoints(
+            op,
+            listener,
+            flow.into_iter().flat_map(Flow::endpoints),
+            Some(end),
+        )
+    }
+
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn endpoint(
+        &self,
+        op: Operation,
+        client: &Endpoint,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
+        self.endpoints(op, None, std::iter::once(client), end)
+    }
+
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn descriptor(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+
+    // Look ahead without consuming ancillary descriptors. The selected read
+    // still validates the entire packet, operation and descriptor count.
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn kind(&self, end: Instant) -> io::Result<u8> {
+        let mut header = [0_u8; 5];
+        sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Recv, Some(remaining(end)?))?;
+        let (count, _) =
+            rustix::net::recv(&self.0, &mut header[..], RecvFlags::PEEK).map_err(transport)?;
+        if count != header.len() || &header[..4] != VERSION {
+            return Err(invalid("missing or invalid control header"));
+        }
+        Ok(header[4])
+    }
+
+    fn endpoints<'a>(
+        &self,
+        op: Operation,
+        listener: Option<&TcpListener>,
+        legs: impl Iterator<Item = &'a Endpoint>,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
         let mut fds = Vec::new();
         let mut data = vec![u8::from(listener.is_some()), 0];
         if let Some(socket) = listener {
             check_tcp(socket, true)?;
             fds.push(socket.as_fd());
         }
-        if let Some(flow) = flow {
-            for leg in flow.endpoints() {
-                check_tcp(&leg.stream, false)?;
-                leg.stream.peer_addr()?;
-                fds.push(leg.stream.as_fd());
-                data[1] += 1;
-                let p = &leg.progress;
-                let halves = p.halves();
-                data.push(u8::from(halves.read_eof) | (u8::from(halves.write_closed) << 1));
-                data.extend(p.sent().to_be_bytes());
-                for bytes in [p.unread(), p.pending()] {
-                    data.extend((bytes.len() as u16).to_be_bytes());
-                    data.extend(bytes);
-                }
+        for leg in legs {
+            check_tcp(&leg.stream, false)?;
+            leg.stream.peer_addr()?;
+            fds.push(leg.stream.as_fd());
+            data[1] += 1;
+            let p = &leg.progress;
+            let halves = p.halves();
+            data.push(u8::from(halves.read_eof) | (u8::from(halves.write_closed) << 1));
+            data.extend(p.sent().to_be_bytes());
+            for bytes in [p.unread(), p.pending()] {
+                data.extend((bytes.len() as u16).to_be_bytes());
+                data.extend(bytes);
             }
         }
         self.packet(op, STAGE, &data, &fds, end)

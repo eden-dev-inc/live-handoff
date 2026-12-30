@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.9.0
+
+The new optional [rolling supervisor](docs/supervisor.md) warms replacement processes under traffic. One worker can hand off its IPv4 server sockets while neighbors serve existing and new clients. The [example](examples/rolling.rs) shows a roll and return. The [failure checks](docs/supervisor.md#exercise-failures) and [admission proof](verification/custody/README.md) cover interrupted upgrades. [CPU windows](docs/telemetry.md#service-cpu-windows) compare a deployment with unchanged traffic.
+
 ### 0.8.0
 
 The optional [management API](docs/management.md) accepts a signed native release, warms one candidate and routes selected requests to it. Roll back before commitment or promote that same process through the TCP handoff. The [two-build example](examples/managed.rs) exercises a health pause, rollback with 256 open connections, revoked permission and confirmation recovery. The [admission proof](verification/admission/README.md) checks both increasing numbers. A matching pre-commit cancellation now returns `ConnectionAborted` to the waiting worker. [PR #15](https://github.com/eden-dev-inc/live-handoff/pull/15)
