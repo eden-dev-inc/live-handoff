@@ -1,5 +1,7 @@
 # Operation and recovery
 
+For a [rolling pool](supervisor.md#recover-a-single-slot), first check `Supervisor::pending()` and keep the original ticket. A missing confirmation can mean that the new worker already serves existing clients. Keep that slot closed to new arrivals while you recover. The sequence below covers a single handoff.
+
 ## Contract
 
 The host selects a compatible, trusted successor on the same Linux machine. Both applications cooperate. Use an absolute, verified executable path with fixed startup arguments, select the application's listener and state scope and validate its local peer policy before beginning. Give each attempt a fresh increasing nonzero 64-bit ID and a nonzero profile shared by the builds. A profile is a compatibility assertion by the host. It supplies no peer authentication, binary verification or authorization.

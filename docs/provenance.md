@@ -29,9 +29,7 @@ The optional [logging profile](logging.md) adds [eden_logger 0.1.2](https://crat
 
 ## Install from crates.io
 
-These entries describe this source version. Until publication, use [the source instructions](#install-from-source) or the [0.8.0 release](https://crates.io/crates/live-handoff/0.8.0).
-
-For the default TCP configuration use this entry in the application's manifest. Add `features = ["tls"]` for the [TLS profile](tls.md).
+Pin [live-handoff 0.9.0](https://crates.io/crates/live-handoff/0.9.0) in the application's manifest. The default configuration supports TCP. Add `features = ["supervisor"]` for a [rolling worker pool](supervisor.md) or `features = ["tls"]` for the separate [TLS profile](tls.md).
 
 ```toml
 [dependencies]
@@ -78,7 +76,7 @@ The full verifier includes the [release pair](versions.md). Keep the directional
 
 For TLS, capture the [continuous traffic runs](tls-measurements.md) separately from the ownership checks. Record the two worker digests, connection count and worker grouping.
 
-Before publishing, [replay the nine proofs and twelve deliberate failures](../verification/README.md) from the exact unpacked archive. CI checks the package contents and the pinned inputs. Full kernel replay is a separate release check. Require a fresh, complete result for the merged revision and compare its archive checksum with the review artifact and the dry run. Follow the [deployment checklist](tls.md#deployment-checklist) for each service.
+Before publishing, [replay all ten proofs and fifteen negative controls](../verification/README.md) from the exact unpacked archive. CI checks the package contents and the pinned inputs. Full kernel replay is a separate release check. Require a fresh, complete result for the merged revision and compare its archive checksum with the review artifact and the dry run. Follow the [deployment checklist](tls.md#deployment-checklist) for each service.
 
 The verification workflow uploads a review archive for pushes to `main` and pull requests from branches in this repository. Fork pull requests run the checks without uploading an archive. For a fork or an expired artifact, reproduce the package locally from the exact reviewed commit using the steps above.
 

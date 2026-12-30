@@ -2,7 +2,7 @@
 
 Use a rolling pool when your Rust service already has independent workers. A stable process accepts new clients and passes each IPv4 TCP socket to a worker. That worker does all application I/O. During an upgrade the supervisor replaces one worker and keeps routing new arrivals to the others. Existing connections stay with their original worker until it reaches a safe point.
 
-The opt-in `supervisor` feature ships in the same crate. Use [a source dependency](provenance.md#install-from-source) before publication. For a released build, enable it in your dependency table.
+Enable the [supervisor API](https://docs.rs/live-handoff/0.9.0/live_handoff/supervisor/) in the host and both worker builds. Add this entry under `[dependencies]` in each application's `Cargo.toml`.
 
 ```toml
 live-handoff = { version = "=0.9.0", features = ["supervisor"] }
@@ -10,13 +10,22 @@ live-handoff = { version = "=0.9.0", features = ["supervisor"] }
 
 ## Run it
 
-On Linux x86-64 with Rust 1.93.0 and pidfds, run the [example](../examples/rolling.rs) as an ordinary user.
+On Linux x86-64 with Rust 1.93.0 and pidfds, run the [example](../examples/rolling.rs) as an ordinary user from the [Live Handoff checkout](../README.md#try-it-locally). Cargo runs examples from the current package.
 
 ```sh
 cargo run --locked --example rolling --features supervisor
 ```
 
-One executable starts two processes. Requests on the first connection report generation 1, then 3, then 4. Both a neighboring client and a newcomer get replies from generation 2 during the pause. The same listener stays open. The [two-build check](#exercise-failures) uses separate executables.
+The example uses one executable for all generations and keeps one listener open. The [two-build check](#exercise-failures) uses separate executables.
+
+| Step | What the client sees |
+| --- | --- |
+| Prepare generation 3 | Generation 1 still answers request 1 on the original connection. |
+| Park generation 1 | Generation 2 answers requests 2 and 3 for a neighbor and a new arrival. |
+| Release and confirm | Generation 3 answers request 4 on the original connection. |
+| Return using a fresh worker | Generation 4 answers request 5 on that same connection. Generation 2 answers requests 6 and 7 on the other two. |
+
+Before release, abort a prepared transfer if the candidate fails its health check. After release, [resolve the pending ticket](#recover-a-single-slot) before starting a return deployment. A return starts a fresh process of the earlier build with a new ID. Never restart I/O on a retired worker.
 
 ## Wire it into an application
 

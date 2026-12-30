@@ -2,6 +2,8 @@
 
 When choosing a group size, compare the p99 pause across sockets and the p99 request latency of individual connections first. Among settings that meet both budgets, prefer the shorter rollout. Keep the same peer count, load, CPU budget and binaries across comparisons.
 
+For a rolling TCP upgrade, compare the moving worker and its peer separately. We split 4,096 loopback connections evenly between two workers and sent one request per socket every 200 ms. The moving worker’s request latency rose from 3.638 ms in the control to **53.033 ms** during deployment. Its peer went from 5.059 ms to **2.859 ms**. Each figure is the median of three trials using the per-connection p99 method below. The [matched results](supervisor.md#results) also show first replies and added CPU as percentage points of one core.
+
 A deployment has several clocks. Use the one that answers your question.
 
 | Question | Measure | Start and finish |

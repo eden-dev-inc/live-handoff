@@ -17,11 +17,11 @@ The [verifier](../scripts/verify-package.sh) builds six external programs. Each 
 | --- | --- | --- |
 | A | [Registry 0.6.6](https://crates.io/crates/live-handoff/0.6.6) | Lockfile and archive SHA-256 `9d11d65a4cdd6e87025af8d051c73d37db91bc8647da3c499f181ffc4fd886c7` |
 | A | [Registry 0.8.0](https://crates.io/crates/live-handoff/0.8.0) | Lockfile and archive SHA-256 `9922cf722ddc3b1451fb2769320fcc86ec42eb05afe4fd8ed6638ebdab68c921` |
-| B | 0.9.0 from this checkout | Clean Git revision and SHA-256 printed for the exact candidate archive |
+| B | 0.9.0 from this checkout or [crates.io](https://crates.io/crates/live-handoff/0.9.0) | Clean Git revision and SHA-256 printed for the exact archive |
 
 The check requires a clean checkout and matches its Git revision to the candidate’s packaged source metadata. It compares the resolved features, version, origin and source files with each archive. It expects Cargo's normal crates.io cache layout. Keep the source revision, three archive digests, six worker digests and the directional results together. A new build or feature set needs its own check.
 
-The full `bash scripts/verify-package.sh` includes both comparisons and the existing same-version tests. After publication, use `bash scripts/verify-package.sh --registry --versions` on the published revision to check all three registry builds against the same expected archives. Until then use the local candidate command above.
+The full `bash scripts/verify-package.sh` includes both comparisons and the same-version tests. To use crates.io for all three versions, check out the Git revision recorded in the 0.9.0 archive's `.cargo_vcs_info.json` and run `bash scripts/verify-package.sh --registry --versions`. The verifier compares the registry package with a fresh archive from that exact checkout.
 
 The [rolling worker protocol](supervisor.md) requires supervisor support in both executables. The cross-version check below covers the earlier one-shot TCP and TLS protocols.
 
