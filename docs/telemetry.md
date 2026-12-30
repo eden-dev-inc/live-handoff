@@ -10,7 +10,7 @@ Enable metrics on the dependency in your application's `Cargo.toml`. Include `"s
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.8.0", features = ["telemetry"] }
+live-handoff = { version = "=0.9.0", features = ["telemetry"] }
 ```
 
 Register **once per runtime**, then share the handle or clone it. Repeated registration creates duplicate series. Use the re-exported fast-telemetry 0.11.0 API or pass a matching runtime the application already owns.
@@ -252,3 +252,26 @@ Attach `control.with_telemetry(&metrics)` before the first [upload](management.m
 Create a [plan](groups.md) with `metrics.schedule(operations, limit)`. The fixed `step` labels are `group_plan`, `group_start`, `group_commit`, `group_restored`, `group_unconfirmed`, `group_activated` and `group_stopped`. A poll that finds no slot records nothing. The commit step records the supervisor's decision to permit commit. It cannot attest to activation. These histograms time controller calls only. Continue measuring socket pauses separately. Failed calls increment `control_errors_total` for the same step.
 
 Use `cargo run --locked --features logging --example groups` to inspect the [supervisor example](../examples/groups.rs). Its first group loses confirmation. The late restore fails, the second group activates and the third restores. Only a verified shutdown releases the first slot. The packaged comparison checks these decisions across plain, metrics and logging builds, including the order of the eleven records and the absence of an event when the plan is full.
+
+## Service CPU windows
+
+Use `Telemetry::supervisor` with `supervisor,telemetry`. The control histograms and error counters record `pool_start`, `pool_prepare`, `pool_park`, `pool_release`, `pool_recover`, `pool_abort` and `pool_stop`. Preparation runs while the source serves. Report it separately from the time a client spends waiting for a response. The [rolling example](supervisor.md) uses the same feature flags as an independent consumer.
+
+Read `Supervisor::cpu_time()` at two settled pool boundaries, or read a dedicated service cgroup's cumulative CPU counter. Include the supervisor, standby and retiring workers. Exclude the workload generator. Use the same request count, pacing, CPU allocation, observation interval and process scope for a control without an upgrade and a trial with one.
+
+```rust
+use live_handoff::telemetry::{CpuWindow, Telemetry};
+use std::{io, time::Duration};
+
+fn added_cpu(metrics: &Telemetry) -> io::Result<f64> {
+    // Arithmetic example using illustrative deltas from two 10-second windows.
+    let wall = Duration::from_secs(10);
+    let control = metrics.record_cpu(CpuWindow::Baseline, Duration::from_millis(2500), wall)?;
+    let rolling = metrics.record_cpu(CpuWindow::Rollout, Duration::from_millis(2600), wall)?;
+    Ok(rolling - control)
+}
+```
+
+The example gives 25% and 26% of one core, an increase of **1 percentage point**. A multithreaded service can exceed 100%. The counters `live_handoff_cpu_nanoseconds_total` and `live_handoff_cpu_window_nanoseconds_total` use only `window="baseline"` and `window="rollout"`. Divide the increase in CPU time by the increase in wall time for each label and multiply by 100. Avoid averaging percentages from unequal windows. Keep each runtime's counter series distinct across process restarts.
+
+The optional procfs sampler includes all supervisor threads and its waited children. Use it only for a dedicated supervisor. It reads each live worker separately at kernel clock-tick resolution. Long windows reduce the effect of quantization and read skew. A negative difference can occur due to workload variance. Use repeated pairs and keep the individual results.

@@ -1,6 +1,6 @@
 [package]
 name = "live-handoff"
-version = "0.8.0"
+version = "0.9.0"
 build = "rustls/build.rs"
 edition = "2024"
 rust-version = "1.93"
@@ -13,7 +13,7 @@ categories = ["network-programming", "os::linux-apis"]
 include = [
     "/Cargo.toml", "/Cargo.lock", "/LICENSE", "/README.md", "/CHANGELOG.md",
     "/CONTRIBUTING.md", "/SECURITY.md", "docs/**", "src/**", "examples/**",
-    "tests/**", "scripts/verify-package.sh", "scripts/measure-tls.py", "scripts/verify-tls.py", "scripts/verify-telemetry.py",
+    "tests/**", "scripts/verify-package.sh", "scripts/measure-tls.py", "scripts/measure-rolling.py", "scripts/verify-tls.py", "scripts/verify-telemetry.py",
     "rustls/src/**", "rustls/build.rs", "rustls/LICENSE*", "rustls/README.md", "rustls/CHANGELOG.md",
     "verification/README.md", "verification/release.py",
     "verification/confirmation/README.md", "verification/confirmation/verify.py",
@@ -28,6 +28,8 @@ include = [
     "verification/capacity/*.lean", "verification/capacity/*.json",
     "verification/admission/README.md", "verification/admission/verify.py",
     "verification/admission/*.lean", "verification/admission/*.json",
+    "verification/custody/README.md", "verification/custody/verify.py",
+    "verification/custody/*.lean", "verification/custody/*.json",
     "verification/limits/README.md", "verification/limits/verify.py",
     "verification/limits/*.lean", "verification/limits/*.json",
     "verification/progress/README.md", "verification/progress/verify.py",
@@ -45,6 +47,7 @@ resolver = "3"
 
 [features]
 default = []
+supervisor = ["rustix/event", "rustix/process", "rustix/param"]
 management = ["dep:aws-lc-rs", "rustix/fs", "rustix/process"]
 tls = [
     "dep:aws-lc-rs", "dep:pki-types", "dep:subtle", "dep:webpki", "dep:zeroize",
@@ -53,6 +56,10 @@ tls = [
 shardmap = ["dep:shardmap"]
 telemetry = ["dep:fast-telemetry"]
 logging = ["telemetry", "dep:eden_logger"]
+
+[[example]]
+name = "rolling"
+required-features = ["supervisor"]
 
 [[example]]
 name = "managed"

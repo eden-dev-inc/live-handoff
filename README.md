@@ -8,34 +8,37 @@ Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.
 
 Use **[rollouts](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/rollout.md)** to change handlers at request boundaries. The original process keeps the sockets and controls application effects. Use **[TCP handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md)** to move one server connection or one proxy pair to a cooperating replacement process. Your application defines safe stopping points and rebuilds process-local state.
 
-**TLS termination** is opt-in. Version `0.8.0` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
+**TLS termination** is opt-in. Version `0.9.0` includes the [rustls fork](https://github.com/eden-dev-inc/live-handoff/blob/main/rustls/README.md) inside the same crate. Enable `tls` to move an enrolled TLS 1.3 server or client connection between workers. Follow [the TLS guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) for mutual authentication, compatible builds and supervisor requirements.
 
 With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#authenticate-while-serving), A keeps answering requests while it authenticates B. [Telemetry](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md#tls-worker-steps) measures each socket's pause from parking until its owner can serve again. Promotion includes the wait for A to exit.
 
 Use [worker groups](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/groups.md) to limit concurrent transfers. Independent source processes can promote in any order. Connections on the same source still share its exit requirement.
 
+**[Roll a TCP worker](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md)** with the optional `supervisor` feature. Prepare a fresh process under traffic, move its predecessor's server sockets and keep accepting new clients on neighboring workers. Try `cargo run --locked --example rolling --features supervisor`. Review the [CPU and client timings](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md#measure-a-deployment) before choosing a worker size.
+
 ## Add it to a service
 
-This branch describes the next release. Until that version is published, use [the tagged 0.6.6 guide](https://github.com/eden-dev-inc/live-handoff/tree/v0.6.6) for the registry or [install this checkout](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source) to try the new scheduler.
+This branch describes the next release. Until that version is published, use [the 0.8.0 release](https://crates.io/crates/live-handoff/0.8.0) for the registry or [install this checkout](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source) to try rolling workers.
 
 Add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.8.0" }
+live-handoff = { version = "=0.9.0" }
 ```
 
 Run `cargo check` and import the crate as `live_handoff`. Keep your application's `Cargo.lock` with the build. To try a local change, follow [Install from source](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source).
 
 | To add | Cargo feature | What the host provides |
 | --- | --- | --- |
+| [Rolling TCP workers](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md) | `supervisor` | A stable listener, trusted child builds and independent server sockets |
 | [Signed upgrades from Rust](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/management.md) | `management` | An authenticated operator, a pinned verification key and a private staging directory |
 | [TLS 1.3 handoff](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md) | `tls` | Mutual authentication, approved workers and a supervisor |
 | [Retained cache](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/cache.md) | `shardmap` | Compatible mapped state and a recovery plan |
 | [Metrics](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/telemetry.md) | `telemetry` | A fast-telemetry runtime and exporter |
 | [Structured events](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/logging.md) | `logging` | An Eden Logger writer and a bounded queue. Includes metrics. |
 
-TCP works with no features. To add TLS, run `cargo add live-handoff@=0.8.0 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
+TCP works with no features. To add TLS, run `cargo add live-handoff@=0.9.0 --features tls`. Construct the client and server configurations with `live_handoff::tls::rustls`. Applications upgrading from the earlier two-package layout should remove the separate fork dependency and any Cargo override, then rebuild both workers. A configuration from a separately compiled rustls has a different Rust type. For telemetry, logs and retained state, add `features = ["logging", "shardmap"]` to the dependency. Include `"tls"` in that list if the same application also terminates TLS.
 
 ## Try it locally
 
@@ -52,7 +55,7 @@ To run an upgrade through the Rust API, install OpenSSL 3 and run `bash scripts/
 
 The TLS tests generate fresh identities using Python and OpenSSL. For the two-build TLS example, install OpenSSL and run `bash scripts/verify-package.sh --tls`. The example checks both roles against a local peer. The [interruption tests](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#interrupted-workers) show when the original connection survives a worker failure and when the peer must reconnect.
 
-Run `bash scripts/verify-package.sh --versions` to [check both directions](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/versions.md) between registry 0.6.6 and this candidate. The test repeats an upgrade and return on the same connection for TCP and both TLS roles. Every return uses a fresh worker.
+Run `bash scripts/verify-package.sh --versions` to [check both directions](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/versions.md) between this candidate and each registry release, 0.6.6 and 0.8.0. The test repeats an upgrade and return on the same connection for TCP and both TLS roles. Every return uses a fresh worker. The rolling pool requires supervisor support on both sides.
 
 The canary check packages this source and builds [two independent applications](https://github.com/eden-dev-inc/live-handoff/blob/main/examples/rollout.rs).
 
@@ -145,8 +148,9 @@ bash scripts/verify-package.sh
 
 ## Compatibility
 
-| Component | Supported in 0.8.0 | Plan for other cases |
+| Component | Supported in 0.9.0 | Plan for other cases |
 | --- | --- | --- |
+| Rolling pool | One replacement at a time, at least two workers and IPv4 server sockets | Retain host authorization and supervision. Use the separate TLS protocol for enrolled endpoints. |
 | Management | One signed TCP candidate per coordinator on Linux with procfs | Supply authenticated control and restart supervision. Use the separate TLS and cache handoff APIs for those resources. |
 | Platform | Same-host Linux x86-64, Rust 1.93.0, IPv4 TCP | Qualify a separate pair before expanding the profile |
 | Application builds | Independently built A and B with a common profile, wire version and agreed safe point | Refuse incompatible handoff or drain into a new connection |
@@ -162,6 +166,8 @@ bash scripts/verify-package.sh
 The [release admission proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/admission/README.md) checks that the attempt ID and candidate release strictly increase against the supplied baselines. The supervisor maintains those baselines across restarts.
 
 Use the [release verification guide](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/README.md) to check every decision against one archive. Review the [deployment checklist](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#deployment-checklist) before enabling TLS in a service.
+
+The [rolling worker proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/custody/README.md) checks which owner can reopen a sealed route before and after release. Its model excludes restoring an old owner after release.
 
 The [worker admission proof](https://github.com/eden-dev-inc/live-handoff/blob/main/verification/capacity/README.md) checks that starting a group fits both the roster and the configured concurrency limit for the supplied counts.
 

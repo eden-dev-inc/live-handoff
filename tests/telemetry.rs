@@ -84,6 +84,33 @@ fn snapshot(runtime: &Runtime, handle: &Telemetry) -> BTreeMap<String, u64> {
 }
 
 #[test]
+fn matched_cpu_windows_measure_core_percentage_without_clamping() -> std::io::Result<()> {
+    use live_handoff::telemetry::CpuWindow;
+    let runtime = Runtime::new(Default::default());
+    let metrics = Telemetry::register(&runtime);
+    let wall = Duration::from_secs(2);
+    let base = metrics.record_cpu(CpuWindow::Baseline, Duration::from_millis(500), wall)?;
+    let roll = metrics.record_cpu(CpuWindow::Rollout, Duration::from_secs(3), wall)?;
+    assert_eq!((base, roll, roll - base), (25.0, 150.0, 125.0));
+    let values = snapshot(&runtime, &metrics);
+    assert_eq!(
+        values["live_handoff_cpu_nanoseconds_total{window=\"rollout\"}"],
+        3_000_000_000
+    );
+    assert_eq!(
+        values["live_handoff_cpu_window_nanoseconds_total{window=\"baseline\"}"],
+        2_000_000_000
+    );
+    assert!(
+        metrics
+            .record_cpu(CpuWindow::Rollout, wall, Duration::ZERO)
+            .is_err()
+    );
+    assert_eq!(snapshot(&runtime, &metrics), values);
+    Ok(())
+}
+
+#[test]
 fn scoped_export_preserves_original_handler_and_has_fixed_series() -> Result<(), Refusal> {
     let runtime = Runtime::new(Default::default());
     let metrics = Telemetry::register(&runtime);

@@ -8,6 +8,8 @@ The optional `tls` feature compiles the included source with the standard librar
 
 The optional [management feature](management.md) uses the same AWS-LC provider as the TLS profile for Ed25519 verification and SHA-256. It enables filesystem and process support in rustix. The standalone management build leaves TLS and its PKI dependencies disabled.
 
+The [rolling supervisor](supervisor.md) enables rustix event, process and parameter support for epoll, pidfds and CPU time conversion.
+
 The locked Linux build uses [rustix 1.1.6](https://crates.io/crates/rustix/1.1.6) for local packet I/O and socket descriptors. The default TCP graph uses registry dependencies. Their own licenses and notices continue to apply. The following are the declared license expressions for the TCP graph.
 
 | Dependency | Role | License expression |
@@ -27,16 +29,16 @@ The optional [logging profile](logging.md) adds [eden_logger 0.1.2](https://crat
 
 ## Install from crates.io
 
-These entries describe this source version. Until publication, use [the source instructions](#install-from-source) or the [last published version](https://github.com/eden-dev-inc/live-handoff/tree/v0.6.6).
+These entries describe this source version. Until publication, use [the source instructions](#install-from-source) or the [0.8.0 release](https://crates.io/crates/live-handoff/0.8.0).
 
 For the default TCP configuration use this entry in the application's manifest. Add `features = ["tls"]` for the [TLS profile](tls.md).
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.8.0" }
+live-handoff = { version = "=0.9.0" }
 ```
 
-Run `cargo check`, then `cargo tree --locked --depth 1`. The only handoff dependency should be `live-handoff v0.8.0`. Record its checksum in the application's lockfile. When upgrading from a two-package checkout, remove any separate fork dependency or patch and import configuration types through `live_handoff::tls::rustls`.
+Run `cargo check`, then `cargo tree --locked --depth 1`. The only handoff dependency should be `live-handoff v0.9.0`. Record its checksum in the application's lockfile. When upgrading from a two-package checkout, remove any separate fork dependency or patch and import configuration types through `live_handoff::tls::rustls`.
 
 ## Install from source
 
@@ -44,7 +46,7 @@ To test a local change, place the [checkout](../README.md#try-it-locally) next t
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.8.0", path = "../live-handoff" }
+live-handoff = { version = "=0.9.0", path = "../live-handoff" }
 ```
 
 Run these commands in the application directory.
@@ -56,13 +58,13 @@ cargo check
 cargo tree --locked --depth 1
 ```
 
-A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.8.0` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
+A clean checkout produces no status lines. Check that Cargo resolves `live-handoff v0.9.0` from that directory. Record the full commit and the application's `Cargo.lock`. Cargo checks the package version but cannot freeze local edits. On another machine, check out the recorded commit in the same location before running `cargo check --locked`. Treat a different revision as a new candidate.
 
-For [a verified candidate archive](#reproduce-a-candidate), check its SHA-256 and unpack it beside the application as `../live-handoff-0.8.0`. Use that directory as the dependency path. The embedded TLS code needs no patch.
+For [a verified candidate archive](#reproduce-a-candidate), check its SHA-256 and unpack it beside the application as `../live-handoff-0.9.0`. Use that directory as the dependency path. The embedded TLS code needs no patch.
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.8.0", path = "../live-handoff-0.8.0", features = ["tls"] }
+live-handoff = { version = "=0.9.0", path = "../live-handoff-0.9.0", features = ["tls"] }
 ```
 
 ## Reproduce a candidate

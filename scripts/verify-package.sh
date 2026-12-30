@@ -8,7 +8,10 @@ if [[ "${1:-}" == --registry ]]; then
     shift
 fi
 # The benchmark accepts workload flags after its selector.
-if [[ "${1:-}" == --tls-latency ]]; then
+if [[ "${1:-}" == --rolling-latency ]]; then
+    scope=rolling_latency
+    shift
+elif [[ "${1:-}" == --tls-latency ]]; then
     scope=tls_latency
     shift
 else
@@ -16,11 +19,12 @@ else
         0:) scope=full ;;
         1:--versions) scope=versions ;;
         1:--canary) scope=canary ;;
+        1:--rolling) scope=rolling ;;
         1:--managed) scope=managed ;;
         1:--tls) scope=tls ;;
         1:--latency) scope=latency ;;
         1:--telemetry) scope=telemetry ;;
-        *) echo "usage: $0 [--registry] [--versions|--canary|--managed|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--registry] [--versions|--canary|--managed|--rolling|--rolling-latency [options]|--tls|--latency|--telemetry|--tls-latency [options]]" >&2; exit 2 ;;
     esac
 fi
 cd "$(dirname "$0")/.."
@@ -72,6 +76,11 @@ if [[ "$scope" == full || "$scope" == tls ]]; then
     rustdoc --edition 2024 --test docs/tls.md \
         --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
 fi
+if [[ "$scope" == full || "$scope" == rolling || "$scope" == rolling_latency ]]; then
+    cargo build --lib --locked --features supervisor
+    rustdoc --edition 2024 --test docs/supervisor.md \
+        --extern live_handoff="$target/debug/liblive_handoff.rlib" -L "dependency=$target/debug/deps"
+fi
 cargo package --locked
 sha256sum "$package"
 stat -c '%s bytes' "$package"
@@ -88,6 +97,14 @@ archive, stage, name, revision = sys.argv[1:]
 expected = {
     "Cargo.toml", "Cargo.toml.orig", "Cargo.lock", "README.md", "LICENSE",
     "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md",
+    "src/supervisor.rs", "src/supervisor/accept.rs", "src/supervisor/process.rs",
+    "src/supervisor/cpu.rs", "src/supervisor/worker.rs", "src/supervisor/custody.rs",
+    "examples/rolling.rs", "examples/common/rolling_worker.rs", "examples/common/rolling_driver.rs",
+    "scripts/measure-rolling.py", "docs/supervisor.md", "tests/supervisor.rs",
+    "docs/rolling-100.jsonl", "docs/rolling-200.jsonl",
+    "verification/custody/Spec.lean", "verification/custody/Proof.lean",
+    "verification/custody/README.md", "verification/custody/verify.py",
+    "verification/custody/request.json", "verification/custody/sources.json",
     "src/management.rs", "src/management/admission.rs", "src/management/artifact.rs",
     "docs/management.md", "examples/managed.rs", "examples/common/managed_peers.rs", "tests/management.rs",
     "verification/admission/Spec.lean", "verification/admission/Proof.lean",
@@ -166,8 +183,9 @@ if revision:
 for file in expected - {"Cargo.toml", "Cargo.toml.orig", "Cargo.lock", ".cargo_vcs_info.json"}:
     if (src / file).read_bytes() != pathlib.Path(file).read_bytes():
         raise SystemExit(f"Unexpected packaged content in {file}")
-measurements = (src / "docs/tls-measurements.md").read_text()
 for trials in (src / "docs").glob("*.jsonl"):
+    guide = "supervisor.md" if trials.name.startswith("rolling-") else "tls-measurements.md"
+    measurements = (src / "docs" / guide).read_text()
     sha = hashlib.sha256(trials.read_bytes()).hexdigest()
     if not any(f"]({trials.name})" in row and sha in row for row in measurements.splitlines()):
         raise SystemExit(f"Trial data differs from the measurement guide for {trials.name}")
@@ -207,7 +225,7 @@ for required in (
 # Registry examples use the manifest version, including optional TLS.
 for guide, feature in (
     ("README.md", None), ("docs/cache.md", "shardmap"),
-    ("docs/management.md", "management"),
+    ("docs/management.md", "management"), ("docs/supervisor.md", "supervisor"),
     ("docs/telemetry.md", "telemetry"), ("docs/logging.md", "logging"),
     ("docs/provenance.md", None), ("docs/tls.md", "tls"),
 ):
@@ -235,6 +253,7 @@ if pkg["license"] != "Apache-2.0" or set(manifest["dependencies"]) != {
     raise SystemExit("Unexpected package license or dependency")
 if manifest["features"] != {
     "default": [], "tls": [*(f"dep:{dep}" for dep in tls_deps), "rustix/event", "rustix/process"],
+    "supervisor": ["rustix/event", "rustix/process", "rustix/param"],
     "management": ["dep:aws-lc-rs", "rustix/fs", "rustix/process"],
     "shardmap": ["dep:shardmap"], "telemetry": ["dep:fast-telemetry"],
     "logging": ["telemetry", "dep:eden_logger"],
@@ -416,25 +435,21 @@ PY
 # Generate applications outside the producer's workspace. Each declares just
 # one dependency. Keep a separate executable for every build and transport.
 cd "$stage"
-if [[ "$scope" == full || "$scope" == versions ]]; then
-    # Build the same synthetic application against two distinct releases.
-    # The archive has already been checked against the clean checkout.
-    reference=0.6.6
-    for side in a b; do
-        mkdir "pair-$side"
-        (
-            cd "pair-$side"
-            candidate=$name
-            if [[ "$side" == a ]]; then
-                origin=registry
-                version=$reference
-                name=live-handoff-$version
-                dependency="version = \"=$version\""
-                checksum=9d11d65a4cdd6e87025af8d051c73d37db91bc8647da3c499f181ffc4fd886c7
-            else
-                checksum=$(sha256sum "$package" | cut -d' ' -f1)
-            fi
-            cat >Cargo.toml <<EOF
+build_version_worker() (
+    side=$1
+    mkdir "pair-$side"
+    cd "pair-$side"
+    candidate=$name
+    if [[ "$side" == a ]]; then
+        origin=registry
+        version=$2
+        name=live-handoff-$version
+        dependency="version = \"=$version\""
+        checksum=$3
+    else
+        checksum=$(sha256sum "$package" | cut -d' ' -f1)
+    fi
+    cat >Cargo.toml <<EOF
 [package]
 name = "cycle-$side"
 version = "$version"
@@ -453,22 +468,34 @@ name = "tls-$side"
 path = "../$candidate/tests/versions/tls.rs"
 required-features = ["tls"]
 EOF
-            lock_consumer
-            for transport in tcp tls; do
-                flags=()
-                features=""
-                if [[ "$transport" == tls ]]; then
-                    features=tls
-                    flags=(--features tls)
-                fi
-                verify_consumer pair "$features" "$checksum"
-                cargo build --locked --offline --release --bin "$transport-$side" \
-                    "${flags[@]}" --target-dir "$stage/tls"
-                cp "$stage/tls/release/$transport-$side" "$transport"
-            done
-        )
+    lock_consumer
+    for transport in tcp tls; do
+        flags=()
+        features=""
+        if [[ "$transport" == tls ]]; then
+            features=tls
+            flags=(--features tls)
+        fi
+        verify_consumer pair "$features" "$checksum"
+        cargo build --locked --offline --release --bin "$transport-$side" \
+            "${flags[@]}" --target-dir "$stage/tls"
+        cp "$stage/tls/release/$transport-$side" "$transport"
     done
+)
+
+compare_release() {
+    local reference=$1
+    build_version_worker a "$reference" "$2"
     timeout 120s python3 -IB "$name/tests/versions/check.py" "$reference" "$version"
+    mv pair-a "pair-a-$reference"
+}
+
+if [[ "$scope" == full || "$scope" == versions ]]; then
+    # Use the same candidate executables with the previous release and
+    # the original single-crate baseline. Both use the one-shot protocol.
+    build_version_worker b
+    compare_release 0.6.6 9d11d65a4cdd6e87025af8d051c73d37db91bc8647da3c499f181ffc4fd886c7
+    compare_release 0.8.0 9922cf722ddc3b1451fb2769320fcc86ec42eb05afe4fd8ed6638ebdab68c921
     if [[ "$scope" == versions ]]; then exit 0; fi
 fi
 
@@ -490,6 +517,10 @@ telemetry = ["live-handoff/telemetry"]
 logging = ["telemetry", "live-handoff/logging"]
 tls = ["live-handoff/tls"]
 management = ["live-handoff/management"]
+supervisor = ["live-handoff/supervisor"]
+[[example]]
+name = "rolling"
+required-features = ["supervisor"]
 [[example]]
 name = "managed"
 required-features = ["management"]
@@ -503,6 +534,22 @@ EOF
         cd "$side"
         lock_consumer
         verify_consumer tcp
+        if [[ "$scope" == full || "$scope" == rolling || "$scope" == rolling_latency ]]; then
+            profiles=(plain)
+            if [[ "$scope" == rolling_latency ]]; then
+                profiles=(telemetry)
+            elif [[ "$side" == a ]]; then
+                profiles+=(telemetry logging)
+            fi
+            for profile in "${profiles[@]}"; do
+                features=supervisor
+                if [[ "$profile" != plain ]]; then features+=",$profile"; fi
+                verify_consumer tcp "$features"
+                cargo build --locked --offline --example rolling --release --features "$features" --target-dir "$stage/tls"
+                cp "$stage/tls/release/examples/rolling" "rolling-$profile"
+            done
+            if [[ "$scope" != full ]]; then exit 0; fi
+        fi
         if [[ "$scope" == full || "$scope" == managed ]]; then
             verify_consumer tcp management
             cargo build --locked --offline --example managed --release --features management --target-dir "$stage/tls"
@@ -557,6 +604,14 @@ EOF
         cargo tree --locked --offline --depth 1
     )
 done
+if [[ "$scope" == rolling_latency ]]; then
+    python3 -IB "$name/scripts/measure-rolling.py" a/rolling-telemetry b/rolling-telemetry "$@"
+    exit 0
+fi
+if [[ "$scope" == full || "$scope" == rolling ]]; then
+    EDEN_LOG_LEVEL='debug;info;warn;error' python3 -IB "$name/scripts/verify-telemetry.py" rolling
+    if [[ "$scope" == rolling ]]; then exit 0; fi
+fi
 if [[ "$scope" == full || "$scope" == managed ]]; then
     # The release signer is a separate process. Remove the throwaway key
     # before the service handles any operator actions.

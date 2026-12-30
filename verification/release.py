@@ -84,6 +84,20 @@ SUITES = {
                "Stage::Promote if !idle => Action::Promote",
                "Stage.promote true true false"),
     )),
+    "custody": Suite("custody::decide", 2, (
+        Change("stale-worker",
+               "return Route::Closed;",
+               "return Route::Replacement;",
+               "Spec.reply mem decisionTy false"),
+        Change("late-source",
+               "Owner::Source if !released => Route::Original",
+               "Owner::Source => Route::Original",
+               "Spec.reply mem decisionTy true true"),
+        Change("early-successor",
+               "Owner::Successor if released => Route::Replacement",
+               "Owner::Successor => Route::Replacement",
+               "Spec.reply mem decisionTy true false"),
+    )),
     "confirmation": Suite("confirmation::decide", 2, (
         Change("late-rollback",
                "Owner::Source if unconfirmed => Decision::RefuseSource",
@@ -117,9 +131,9 @@ def load_inputs():
     """Check the inventory even if an entire proof directory has gone missing."""
     found = {p.parent.name for p in HERE.glob("*/verify.py")}
     names = [change.name for suite in SUITES.values() for change in suite.changes]
-    if (found != SUITES.keys() or len(found) != 9 or len(set(names)) != len(names)
-            or len(names) != 12 or set(names) & found):
-        raise SystemExit("Expected nine distinct decisions and twelve distinct controls")
+    if (found != SUITES.keys() or len(found) != 10 or len(set(names)) != len(names)
+            or len(names) != 15 or set(names) & found):
+        raise SystemExit("Expected ten distinct decisions and fifteen distinct controls")
     inputs = {}
     for name, suite in SUITES.items():
         staged = runpy.run_path(str(HERE / name / "verify.py"))["inputs"]()
@@ -204,7 +218,7 @@ def main():
         if any(x is not None for x in evidence):
             parser.error("source checks cannot produce release evidence")
         load_inputs()
-        print("Checked nine decision inputs and twelve control edits. No proof was run.")
+        print("Checked ten decision inputs and fifteen control edits. No proof was run.")
         return
     if not all(evidence):
         parser.error("--archive requires --sha256, --revision and --output")
@@ -221,7 +235,7 @@ def main():
         json.dump({**package, **results}, manifest, indent=2, sort_keys=True)
         manifest.write("\n")
     pending.rename(args.output / "manifest.json")
-    print("Verified nine selected Rust decisions and rejected twelve controls.")
+    print("Verified ten selected Rust decisions and rejected fifteen controls.")
 
 
 if __name__ == "__main__":

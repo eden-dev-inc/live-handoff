@@ -6,7 +6,7 @@ This feature ships no HTTP listener, credential store or background installer. K
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.8.0", features = ["management"] }
+live-handoff = { version = "=0.9.0", features = ["management"] }
 ```
 
 ## Run two builds

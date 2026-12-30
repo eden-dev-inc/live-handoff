@@ -14,7 +14,7 @@ Enable structured events on the dependency in your application's `Cargo.toml`. A
 
 ```toml
 [dependencies]
-live-handoff = { version = "=0.8.0", features = ["logging"] }
+live-handoff = { version = "=0.9.0", features = ["logging"] }
 ```
 
 The host chooses its writer at startup. If it has already configured Eden Logger, keep that configuration. Register a single metric group per runtime. Use the **returned** handle for the rollout, TCP upgrade and reception APIs. An existing controller keeps its original settings.
@@ -110,6 +110,7 @@ All events carry `feature=live_handoff`, `audience=INTERNAL`, a stable `code`, a
 | LH142 | — | A prepared transfer was abandoned before a commit attempt. Verify restoration before serving. |
 | LH143 / LH144 | shape | Successor activated and sent its reply / activated but could not send the reply. Both count as activation. |
 | LH150 | shape | Committed cache participant dropped before activation. Keep A fenced and investigate B. |
+| LH160 | window | Service CPU sample. `count` is CPU nanoseconds, including zero. `elapsed_ns` is wall time. |
 
 ## Inspect a rollback and a missing reply
 

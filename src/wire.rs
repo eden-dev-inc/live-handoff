@@ -66,6 +66,30 @@ fn check_tcp(fd: impl AsFd, listener: bool) -> io::Result<()> {
     Ok(())
 }
 
+// A one-shot handoff can offer an arbitrary stream. The pool only relays
+// sockets already accepted by its own listener. A peer may reset between
+// sendmsg and recvmsg, or while a checkpoint is frozen. Pass that endpoint
+// through for local disconnect handling without failing unrelated clients.
+#[derive(Clone, Copy)]
+enum Origin {
+    Offered,
+    #[cfg(feature = "supervisor")]
+    Accepted,
+}
+
+impl Origin {
+    fn check(self, stream: &TcpStream) -> io::Result<()> {
+        match stream.peer_addr() {
+            Ok(_) => Ok(()),
+            #[cfg(feature = "supervisor")]
+            Err(e) if matches!(self, Self::Accepted) && e.kind() == io::ErrorKind::NotConnected => {
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
 pub(crate) struct Channel(OwnedFd);
 
 impl Channel {
@@ -96,7 +120,7 @@ impl Channel {
     }
 
     pub(crate) fn send(&self, op: Operation, kind: u8, end: Instant) -> io::Result<()> {
-        self.packet(op, kind, &[], &[], end)
+        self.packet(op, kind, &[], &[], Some(end))
     }
 
     fn packet(
@@ -105,7 +129,7 @@ impl Channel {
         kind: u8,
         bytes: &[u8],
         fds: &[BorrowedFd<'_>],
-        end: Instant,
+        end: Option<Instant>,
     ) -> io::Result<()> {
         let mut header = Vec::from(VERSION.as_slice());
         header.push(kind);
@@ -116,25 +140,52 @@ impl Channel {
         if !fds.is_empty() && !control.push(SendAncillaryMessage::ScmRights(fds)) {
             return Err(invalid("too many descriptors"));
         }
-        sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Send, Some(remaining(end)?))?;
+        let mut flags = SendFlags::NOSIGNAL;
+        if let Some(end) = end {
+            sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Send, Some(remaining(end)?))?;
+        } else {
+            flags |= SendFlags::DONTWAIT;
+        }
         let count = sendmsg(
             &self.0,
             &[IoSlice::new(&header), IoSlice::new(bytes)],
             &mut control,
-            SendFlags::NOSIGNAL,
+            flags,
         )
-        .map_err(transport)?;
+        .map_err(|e| {
+            if end.is_some() {
+                transport(e)
+            } else {
+                e.into()
+            }
+        })?;
         if count != header.len() + bytes.len() {
             return Err(invalid("incomplete local packet"));
         }
         Ok(())
     }
 
+    // A stopped process can resume with EINTR on Linux sockets with a
+    // receive timeout. Retry just the uncompleted read, always charging
+    // elapsed time against the same deadline. Never resend a grant.
+    fn receive_until<T>(
+        &self,
+        end: Instant,
+        mut receive: impl FnMut() -> rustix::io::Result<T>,
+    ) -> io::Result<T> {
+        loop {
+            sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Recv, Some(remaining(end)?))?;
+            match receive() {
+                Err(rustix::io::Errno::INTR) => continue,
+                result => return result.map_err(transport),
+            }
+        }
+    }
+
     fn read(&self, kind: u8, expected: Option<Operation>, end: Instant) -> io::Result<Packet> {
         let mut data = vec![0; if kind == STAGE { MAX_PACKET } else { 21 }];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
-        sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Recv, Some(remaining(end)?))?;
         // ACTIVE is the final packet on this one-shot channel. Keep it in the
         // kernel until the coordinator records its decision. A failed readback
         // can then retrieve the same receipt without issuing another commit.
@@ -142,13 +193,14 @@ impl Channel {
         if kind == ACTIVE {
             flags |= RecvFlags::PEEK;
         }
-        let msg = recvmsg(
-            &self.0,
-            &mut [IoSliceMut::new(&mut data)],
-            &mut control,
-            flags,
-        )
-        .map_err(transport)?;
+        let msg = self.receive_until(end, || {
+            recvmsg(
+                &self.0,
+                &mut [IoSliceMut::new(&mut data)],
+                &mut control,
+                flags,
+            )
+        })?;
         if msg.bytes == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
@@ -227,26 +279,79 @@ impl Channel {
         flow: Option<&Flow>,
         end: Instant,
     ) -> io::Result<()> {
+        self.endpoints(
+            op,
+            listener,
+            flow.into_iter().flat_map(Flow::endpoints),
+            Origin::Offered,
+            Some(end),
+        )
+    }
+
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn endpoint(
+        &self,
+        op: Operation,
+        client: &Endpoint,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
+        self.endpoints(op, None, std::iter::once(client), Origin::Accepted, end)
+    }
+
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn receive_endpoint(&self, op: Operation, end: Instant) -> io::Result<Endpoint> {
+        let packet = self.read(STAGE, Some(op), end)?;
+        match packet.decode(Shape::Server, Origin::Accepted)? {
+            (None, Some(Flow::Server(client))) => Ok(client),
+            _ => Err(invalid("expected one server socket")),
+        }
+    }
+
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn descriptor(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+
+    // Look ahead without consuming ancillary descriptors. The selected read
+    // still validates the entire packet, operation and descriptor count.
+    #[cfg(feature = "supervisor")]
+    pub(crate) fn kind(&self, end: Instant) -> io::Result<u8> {
+        let mut header = [0_u8; 5];
+        let (count, _) = self.receive_until(end, || {
+            rustix::net::recv(&self.0, &mut header[..], RecvFlags::PEEK)
+        })?;
+        if count != header.len() || &header[..4] != VERSION {
+            return Err(invalid("missing or invalid control header"));
+        }
+        Ok(header[4])
+    }
+
+    fn endpoints<'a>(
+        &self,
+        op: Operation,
+        listener: Option<&TcpListener>,
+        legs: impl Iterator<Item = &'a Endpoint>,
+        origin: Origin,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
         let mut fds = Vec::new();
         let mut data = vec![u8::from(listener.is_some()), 0];
         if let Some(socket) = listener {
             check_tcp(socket, true)?;
             fds.push(socket.as_fd());
         }
-        if let Some(flow) = flow {
-            for leg in flow.endpoints() {
-                check_tcp(&leg.stream, false)?;
-                leg.stream.peer_addr()?;
-                fds.push(leg.stream.as_fd());
-                data[1] += 1;
-                let p = &leg.progress;
-                let halves = p.halves();
-                data.push(u8::from(halves.read_eof) | (u8::from(halves.write_closed) << 1));
-                data.extend(p.sent().to_be_bytes());
-                for bytes in [p.unread(), p.pending()] {
-                    data.extend((bytes.len() as u16).to_be_bytes());
-                    data.extend(bytes);
-                }
+        for leg in legs {
+            check_tcp(&leg.stream, false)?;
+            origin.check(&leg.stream)?;
+            fds.push(leg.stream.as_fd());
+            data[1] += 1;
+            let p = &leg.progress;
+            let halves = p.halves();
+            data.push(u8::from(halves.read_eof) | (u8::from(halves.write_closed) << 1));
+            data.extend(p.sent().to_be_bytes());
+            for bytes in [p.unread(), p.pending()] {
+                data.extend((bytes.len() as u16).to_be_bytes());
+                data.extend(bytes);
             }
         }
         self.packet(op, STAGE, &data, &fds, end)
@@ -258,7 +363,8 @@ impl Channel {
         shape: Shape,
         end: Instant,
     ) -> io::Result<(Option<TcpListener>, Option<Flow>)> {
-        self.read(STAGE, Some(op), end)?.decode(shape)
+        self.read(STAGE, Some(op), end)?
+            .decode(shape, Origin::Offered)
     }
 }
 
@@ -284,7 +390,11 @@ fn buffer<'a>(src: &mut &'a [u8]) -> io::Result<&'a [u8]> {
 }
 
 impl Packet {
-    fn decode(self, shape: Shape) -> io::Result<(Option<TcpListener>, Option<Flow>)> {
+    fn decode(
+        self,
+        shape: Shape,
+        origin: Origin,
+    ) -> io::Result<(Option<TcpListener>, Option<Flow>)> {
         let mut src = self.bytes.as_slice();
         let [listener, legs] = take(&mut src)?;
         if listener > 1
@@ -307,7 +417,7 @@ impl Packet {
             let fd = next()?;
             check_tcp(&fd, false)?;
             let stream = TcpStream::from(fd);
-            stream.peer_addr()?;
+            origin.check(&stream)?;
             let [flags] = take(&mut src)?;
             if flags > 3 {
                 return Err(invalid("unknown half-close state"));
