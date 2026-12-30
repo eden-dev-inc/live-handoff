@@ -165,11 +165,27 @@ impl Channel {
         Ok(())
     }
 
+    // A stopped process can resume with EINTR on Linux sockets with a
+    // receive timeout. Retry just the uncompleted read, always charging
+    // elapsed time against the same deadline. Never resend a grant.
+    fn receive_until<T>(
+        &self,
+        end: Instant,
+        mut receive: impl FnMut() -> rustix::io::Result<T>,
+    ) -> io::Result<T> {
+        loop {
+            sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Recv, Some(remaining(end)?))?;
+            match receive() {
+                Err(rustix::io::Errno::INTR) => continue,
+                result => return result.map_err(transport),
+            }
+        }
+    }
+
     fn read(&self, kind: u8, expected: Option<Operation>, end: Instant) -> io::Result<Packet> {
         let mut data = vec![0; if kind == STAGE { MAX_PACKET } else { 21 }];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
         let mut control = RecvAncillaryBuffer::new(&mut space);
-        sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Recv, Some(remaining(end)?))?;
         // ACTIVE is the final packet on this one-shot channel. Keep it in the
         // kernel until the coordinator records its decision. A failed readback
         // can then retrieve the same receipt without issuing another commit.
@@ -177,13 +193,14 @@ impl Channel {
         if kind == ACTIVE {
             flags |= RecvFlags::PEEK;
         }
-        let msg = recvmsg(
-            &self.0,
-            &mut [IoSliceMut::new(&mut data)],
-            &mut control,
-            flags,
-        )
-        .map_err(transport)?;
+        let msg = self.receive_until(end, || {
+            recvmsg(
+                &self.0,
+                &mut [IoSliceMut::new(&mut data)],
+                &mut control,
+                flags,
+            )
+        })?;
         if msg.bytes == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
@@ -300,9 +317,9 @@ impl Channel {
     #[cfg(feature = "supervisor")]
     pub(crate) fn kind(&self, end: Instant) -> io::Result<u8> {
         let mut header = [0_u8; 5];
-        sockopt::set_socket_timeout(&self.0, sockopt::Timeout::Recv, Some(remaining(end)?))?;
-        let (count, _) =
-            rustix::net::recv(&self.0, &mut header[..], RecvFlags::PEEK).map_err(transport)?;
+        let (count, _) = self.receive_until(end, || {
+            rustix::net::recv(&self.0, &mut header[..], RecvFlags::PEEK)
+        })?;
         if count != header.len() || &header[..4] != VERSION {
             return Err(invalid("missing or invalid control header"));
         }

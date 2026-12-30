@@ -4,11 +4,14 @@
 use live_handoff::supervisor::{Phase, Supervisor, Update, Worker};
 use live_handoff::{Halves, Progress};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::process::{
+    Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, pidfd_open, pidfd_send_signal, waitid,
+};
 use std::env;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(10);
 const ROLE: &str = "ROLLING_FIXTURE_ROLE";
@@ -130,11 +133,40 @@ fn seal_keeps_new_clients_on_peers_and_restores_exact_progress() -> io::Result<(
     fresh.read_exact(&mut answer)?;
     assert_eq!(answer, [b'?', 2]);
 
+    // Hold this particular child after staging so the confirmation wait
+    // actually expires. The grant remains queued and must never be resent.
+    let pid = Pid::from_raw(next.successor_pid as i32).expect("child PID");
+    let standby = pidfd_open(pid, PidfdFlags::empty())?;
+    pidfd_send_signal(&standby, Signal::STOP)?;
+    let start = Instant::now();
+    while waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::STOPPED | WaitIdOptions::NOHANG,
+    )?
+    .is_none()
+    {
+        assert!(start.elapsed() < LIMIT, "standby did not stop");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     pool.release(next)?;
     assert_eq!(pool.pending(), Some((next, Phase::Unconfirmed)));
     assert!(pool.abort(next, LIMIT).is_err());
     assert!(pool.recover(first, LIMIT).is_err());
     assert!(pool.recover(next, Duration::ZERO).is_err());
+    assert_eq!(
+        pool.recover(next, Duration::from_millis(5))
+            .expect_err("no confirmation")
+            .kind(),
+        io::ErrorKind::TimedOut
+    );
+    assert_eq!(pool.pending(), Some((next, Phase::Unconfirmed)));
+    let mut during = TcpStream::connect(address)?;
+    during.set_read_timeout(Some(LIMIT))?;
+    assert_eq!(acceptor.accept()?, peer);
+    during.write_all(b"?")?;
+    during.read_exact(&mut answer)?;
+    assert_eq!(answer, [b'?', 2]);
+    pidfd_send_signal(&standby, Signal::CONT)?;
     pool.recover(next, LIMIT)?;
     assert_eq!(
         pool.installed(slot),

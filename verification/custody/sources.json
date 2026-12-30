@@ -8,5 +8,5 @@
   "src/supervisor/accept.rs": "cf640342a790b806c41c14f19241a0598ea34ab602f3c0a63dd217441c2d63b5",
   "src/supervisor/process.rs": "406e3aed777f5c2ff4e590c593cbf9f3835bd56f7550eaac0c89860a5f3c3ff1",
   "src/supervisor/worker.rs": "13ca342d85d5ab9000b9089727e4c083cdd11c7e95d29628782f49dd647ad468",
-  "src/wire.rs": "49c8e0329b6934880ab01b8102b53a3fee80b216f33c00c58430faa89b16ce00"
+  "src/wire.rs": "53170948c55af1b94461e1fd3e942e0c19e6f560e71ca627077802208ea9eb4a"
 }

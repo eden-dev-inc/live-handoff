@@ -94,6 +94,8 @@ bash scripts/verify-package.sh --rolling
 
 The test holds initialization, stalls a parked group, accepts new clients on its peer, kills a standby before release and checks ordered replies after abort. It then carries a partial request across replacement, interrupts confirmation, rejects stale tickets and returns both workers to A. A separate destructive case kills the successor after release and checks that cold recovery closes only the affected clients. See the [decision proof](../verification/custody/README.md) for the formal boundary.
 
+Run `cargo test --locked --features supervisor --test supervisor` for the [process tests](../tests/supervisor.rs). One pauses a staged child until confirmation times out, sends a new client to the peer and then resumes the child. Recovery reads the original acknowledgement once. Interrupted control reads retry within their existing deadline. Another test resets one queued TCP client while its neighbor completes the transfer on the same worker.
+
 ## Measure a deployment
 
 Use [service CPU windows](telemetry.md#service-cpu-windows) alongside request round trips. Preserve application traffic throughout preparation. Reserve three physical cores and raise the soft file limit for the larger case. Run from a clean checkout.
