@@ -103,8 +103,58 @@ Use [service CPU windows](telemetry.md#service-cpu-windows) alongside request ro
 ```sh
 ulimit -Sn 65536
 bash scripts/verify-package.sh --rolling-latency --connections 256 4096 --trials 3 --separate-cpus
+bash scripts/verify-package.sh --rolling-latency --connections 4096 --period-ms 200 --trials 3 --separate-cpus
 ```
 
-Each JSON line pairs an unchanged service with a rolling service. The clients send 240 numbered exchanges per socket at 100 ms intervals, with one request outstanding per connection. The controller replaces the first worker and then the second, and returns each to A. The four changes start six seconds apart to expose each worker's clients separately. `prepare_ns` and `apply_ns` are distinct supervisor calls. `roll_ns` and `return_ns` include the planned spacing. None measures client downtime.
+Each JSON line pairs an unchanged service with a rolling service. Clients send 240 numbered exchanges per socket at 100 or 200 ms intervals with at most one request outstanding per connection. The controller replaces the first worker and then the second, then returns each to A. The four changes start 60 request periods apart (6 or 12 seconds). The control uses a status query in place of each supervisor call. In the rolling run, `prepare_ns` times initialization and `apply_ns` times the transfer through confirmation. Both `roll_ns` and `return_ns` include the planned spacing. None measures client downtime.
 
 Compute nearest-rank p99 for each socket and then p99 across sockets. The moving and peer windows use 120 requests per socket, selected by the targeted worker in each quarter of the run. The first-reply columns separately count one RTT per client per change. For a moved connection this is the first response from the new generation. For peers and controls it is the first response received at or after the client driver issues Apply. Sender lag is recorded separately. Compare both tails before changing the number of sockets on a worker.
+
+### Results
+
+Two single-threaded Rust workers, their supervisor and each temporary replacement shared two reserved physical cores. The Python client driver used a separate core. Both builds used the telemetry feature on Linux x86-64 with Rust 1.93.0. Each trial paired the same loopback workload with and without a deployment. At each setting the first and third pairs started with the control. The second started with the upgrade. All 12,165,120 measured requests across nine pairs received one ordered reply on their original socket.
+
+**Client round trips in milliseconds.** Take the median of three runs after computing the per-connection tails above. For the control, label each window by the slot that would have moved. The first-reply columns give the median of the twelve first-reply p99s from the rolling runs. A request can miss a brief pause entirely at these send intervals.
+
+| Clients / interval | Moving slot, control → roll | Peer, control → roll | First on replacement | First on peer |
+| --- | ---: | ---: | ---: | ---: |
+| 256 / 100 ms | 2.866 → 2.840 | 2.166 → 2.848 | 3.179 | 1.919 |
+| 4,096 / 200 ms | 3.638 → 53.033 | 5.059 → 2.859 | 54.274 | 2.928 |
+| 4,096 / 100 ms | 47.979 → 65.573 | 47.717 → 58.060 | 65.616 | 35.258 |
+
+**Service CPU as a percentage of one core.** Each sample includes the supervisor, live workers and retired children. The driver is excluded. The two CPU columns are medians. Calculate each difference within its own pair before taking the median. With 100 clock ticks per second and 24 or 48 seconds of traffic, a single tick is about 0.042 or 0.021 percentage points. The difference includes preparation.
+
+| Clients / interval | Control | Rolling | Added percentage points by pair | Median added |
+| --- | ---: | ---: | --- | ---: |
+| 256 / 100 ms | 5.875% | 6.083% | +0.458, +0.625, +0.041 | +0.458 |
+| 4,096 / 200 ms | 41.770% | 40.083% | +0.292, -0.771, -1.687 | -0.771 |
+| 4,096 / 100 ms | 71.954% | 72.895% | +0.858, +0.637, +1.545 | +0.858 |
+
+At the 200 ms interval the observed differences crossed zero. Three pairs with this much variation cannot establish a CPU saving.
+
+**Supervisor time in milliseconds.** Prepare and apply are medians over twelve individual changes. The next two columns sum the two apply calls per direction and take the median over three runs. The final two include the intentional wait between workers. Preparation runs alongside live traffic. The grant and acknowledgement can finish before a client receives its next response.
+
+| Clients / interval | Prepare | Apply | Apply A → B | Apply B → A | Elapsed A → B | Elapsed B → A |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 / 100 ms | 1.128 | 4.026 | 7.906 | 8.766 | 6006.969 | 6005.011 |
+| 4,096 / 200 ms | 1.090 | 50.091 | 103.120 | 99.738 | 12053.319 | 12051.487 |
+| 4,096 / 100 ms | 1.143 | 52.269 | 107.305 | 102.855 | 6130.566 | 6086.347 |
+
+**Check the sender before interpreting a tail.** The client clock starts at the actual send. Sender lag measures how late that send was relative to the schedule. These are maxima across the three trials at each setting.
+
+| Clients / interval | Control lag (ms) | Rolling lag (ms) | Largest first-reply p99 on replacement (ms) | Largest first-reply p99 on peer (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 256 / 100 ms | 17.049 | 20.734 | 5.807 | 3.391 |
+| 4,096 / 200 ms | 22.009 | 31.400 | 59.887 | 4.122 |
+| 4,096 / 100 ms | 76.332 | 129.177 | 99.106 | 48.539 |
+
+At 4,096 connections and 100 ms spacing, the driver fell up to 76 ms behind in the control and 129 ms during a roll. The control itself had a moving-slot tail of 48 ms. Treat this as a stress test. It cannot isolate the cost of an upgrade.
+
+At 200 ms spacing the same 4,096 connections sent requests at half the rate. Across three runs the median tail was 53 ms for the worker moving 2,048 sockets and under 3 ms for its peer. Each worker still shares one pause across its sockets. Size workers using the first-reply tail as well as the per-connection p99. Use your actual application and hardware before setting a latency target.
+
+The benchmark used [this source](https://github.com/eden-dev-inc/live-handoff/commit/d7b83061c60f27bc40592916a3ee07c123148a8f) and a local package with SHA-256 `dc4ed8430992bc5a905e5caa4a1d640ed364c9a0dc098477f1f2474915756378`. Each JSON line includes the two executable digests, CPU and wall times, reply counts and individual change timings.
+
+| Trial summaries | SHA-256 |
+| --- | --- |
+| [100 ms interval](rolling-100.jsonl) | `adf6c3ffe9a01751d2c0ce6a27c19736b3180f71b40647fd809ef514bd0c2ea4` |
+| [200 ms interval](rolling-200.jsonl) | `58bef6a01112d05fb922d527d4f2fb95968921084a74f9dd76a5bc1a1f2418ee` |

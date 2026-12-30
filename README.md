@@ -55,7 +55,7 @@ To run an upgrade through the Rust API, install OpenSSL 3 and run `bash scripts/
 
 The TLS tests generate fresh identities using Python and OpenSSL. For the two-build TLS example, install OpenSSL and run `bash scripts/verify-package.sh --tls`. The example checks both roles against a local peer. The [interruption tests](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#interrupted-workers) show when the original connection survives a worker failure and when the peer must reconnect.
 
-Run `bash scripts/verify-package.sh --versions` to [check both directions](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/versions.md) between registry 0.6.6 and this candidate. The test repeats an upgrade and return on the same connection for TCP and both TLS roles. Every return uses a fresh worker.
+Run `bash scripts/verify-package.sh --versions` to [check both directions](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/versions.md) between this candidate and each registry release, 0.6.6 and 0.8.0. The test repeats an upgrade and return on the same connection for TCP and both TLS roles. Every return uses a fresh worker. The rolling pool requires supervisor support on both sides.
 
 The canary check packages this source and builds [two independent applications](https://github.com/eden-dev-inc/live-handoff/blob/main/examples/rollout.rs).
 
