@@ -2,7 +2,7 @@
 
 **A/B deploy Rust services on live TCP connections.** Route selected requests to a second build, observe what happens, then promote or roll back. A slow client can finish on the original build while another client tries the new one.
 
-Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.com/eden-dev-inc/live-handoff/blob/main/LICENSE) · [crates.io](https://crates.io/crates/live-handoff)
+Linux x86-64 · IPv4 TCP · Rust 1.93.0 or newer · [Apache-2.0](https://github.com/eden-dev-inc/live-handoff/blob/main/LICENSE) · [crates.io 0.9.0](https://crates.io/crates/live-handoff/0.9.0) · [Rust API](https://docs.rs/live-handoff/0.9.0/live_handoff/)
 
 [Deploy and roll back](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/deploy.md) · [Measured latency](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/latency.md) · [TCP policies](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/policies.md) · [Memory limits](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/memory.md) · [Recovery](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/recovery.md)
 
@@ -14,13 +14,17 @@ With [live preparation](https://github.com/eden-dev-inc/live-handoff/blob/main/d
 
 Use [worker groups](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/groups.md) to limit concurrent transfers. Independent source processes can promote in any order. Connections on the same source still share its exit requirement.
 
-**[Roll a TCP worker](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md)** with the optional `supervisor` feature. Prepare a fresh process under traffic, move its predecessor's server sockets and keep accepting new clients on neighboring workers. Try `cargo run --locked --example rolling --features supervisor`. Review the [CPU and client timings](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md#measure-a-deployment) before choosing a worker size.
+**[Roll a TCP worker](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md)** with the optional `supervisor` feature. Prepare a fresh process under traffic and move its predecessor's server sockets. Connections on the moving worker pause together while neighboring workers keep serving existing and new clients. Review the [CPU and client timings](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md#results) before choosing a worker size.
 
 ## Add it to a service
 
-This branch describes the next release. Until that version is published, use [the 0.8.0 release](https://crates.io/crates/live-handoff/0.8.0) for the registry or [install this checkout](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/provenance.md#install-from-source) to try rolling workers.
+For the [rolling supervisor](https://docs.rs/live-handoff/0.9.0/live_handoff/supervisor/), run this command in each worker and supervisor application.
 
-Add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
+```sh
+cargo add live-handoff@=0.9.0 --features supervisor
+```
+
+For basic TCP handoff, add this dependency to your application's `Cargo.toml`. If you already have a `[dependencies]` table, add just the second line.
 
 ```toml
 [dependencies]
@@ -48,14 +52,17 @@ Run the two-build canary on Linux x86-64 with Rust and Cargo, Git, Bash, GNU cor
 git clone https://github.com/eden-dev-inc/live-handoff.git
 cd live-handoff
 git rev-parse HEAD
+cargo run --locked --example rolling --features supervisor
 bash scripts/verify-package.sh --canary
 ```
+
+The rolling example replaces one worker and returns to the original build on a fresh process. The same client sees generations 1, 3 and 4. A second worker answers both its original client and a new arrival during the transfer. See [how to recover an interrupted replacement](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/supervisor.md#recover-a-single-slot).
 
 To run an upgrade through the Rust API, install OpenSSL 3 and run `bash scripts/verify-package.sh --managed`. The [managed example](https://github.com/eden-dev-inc/live-handoff/blob/main/examples/managed.rs) signs a build outside the service, pauses a failed canary and rolls back. A fresh attempt promotes the same process that handled the successful canary. A second scenario withdraws permission after staging. See [the management guide](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/management.md) to connect your existing admin API.
 
 The TLS tests generate fresh identities using Python and OpenSSL. For the two-build TLS example, install OpenSSL and run `bash scripts/verify-package.sh --tls`. The example checks both roles against a local peer. The [interruption tests](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/tls.md#interrupted-workers) show when the original connection survives a worker failure and when the peer must reconnect.
 
-Run `bash scripts/verify-package.sh --versions` to [check both directions](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/versions.md) between this candidate and each registry release, 0.6.6 and 0.8.0. The test repeats an upgrade and return on the same connection for TCP and both TLS roles. Every return uses a fresh worker. The rolling pool requires supervisor support on both sides.
+Run `bash scripts/verify-package.sh --versions` to [check both directions](https://github.com/eden-dev-inc/live-handoff/blob/main/docs/versions.md) between this checkout and the earlier releases 0.6.6 and 0.8.0. The test repeats an upgrade and return on the same connection for TCP and both TLS roles. Every return uses a fresh worker. The rolling pool requires supervisor support on both sides.
 
 The canary check packages this source and builds [two independent applications](https://github.com/eden-dev-inc/live-handoff/blob/main/examples/rollout.rs).
 

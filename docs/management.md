@@ -2,7 +2,7 @@
 
 Enable `management` when a running Linux service should accept a signed build and control its rollout through ordinary Rust calls. One coordinator owns one staging slot and one transfer. A stays responsible for client sockets and effects during the rollout. B warms up once, handles selected work on a private channel and receives the actual TCP resources only after commitment.
 
-This feature ships no HTTP listener, credential store or background installer. Keep your existing authenticated management transport. Use the [source instructions](provenance.md#install-from-source) until this version is published.
+Keep your existing authenticated management transport. This feature ships no HTTP listener, credential store or background installer. The [management API](https://docs.rs/live-handoff/0.9.0/live_handoff/management/) coordinates one signed upgrade. For a pool of trusted TCP workers behind a stable listener, see the separate [rolling supervisor](supervisor.md).
 
 ```toml
 [dependencies]

@@ -1,8 +1,14 @@
 # Deploy a second build and roll it back
 
-For a service that accepts signed executables through an existing management API, follow the [coordinator walkthrough](management.md). It warms B once and keeps that process through activation. This guide covers the lower-level rollout API.
+Call the serving build **A** and the candidate **B**. Choose the operation that matches what you want to move.
 
-Use this runbook to move requests between two compatible versions of a Linux TCP service. Call the serving build **A** and the candidate **B**. During the rollout A keeps the sockets, decides who handles each request and owns the response and application effects. A can call B through a bounded local channel. Only the final handoff changes the socket owner.
+| Goal | Start here | How to return |
+| --- | --- | --- |
+| Select a handler for each new request | Follow this guide for the rollout API. A keeps the sockets. | Route future requests back to A. Let admitted requests finish on their selected handler. |
+| Accept a signed executable through your management API | The [coordinator](management.md) warms one B process and keeps it through activation. | Roll back before commitment. Once B owns the sockets, use a new deployment. |
+| Replace workers behind one listener | The [rolling supervisor](supervisor.md) moves one worker's IPv4 TCP connections together. Other workers keep accepting clients. | Abort before release. After release, resolve ownership and start a fresh worker of the earlier build. |
+
+During a request rollout, A keeps the sockets, decides who handles each request and owns the response and application effects. A can call B through a bounded local channel. Only the final handoff changes the socket owner.
 
 ## Rehearse with two real applications
 
